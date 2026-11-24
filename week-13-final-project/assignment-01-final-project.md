@@ -104,7 +104,7 @@ Record your individual platform repository and cloud deployment details.
 | Individual platform repository URL | https://github.com/GodLoN/petclinic-platform.git |
 | Cloud platform | AWS |
 | Cloud region | eu-central-1 |
-| Cloud services used | Amazon S3, Amazon DynamoDB, Amazon VPC, Amazon EKS, Amazon EC2, Amazon ECR, AWS IAM and Amazon CloudWatch. |
+| Cloud services used | Amazon S3, Amazon DynamoDB, Amazon VPC, Amazon EKS, Amazon EC2, Amazon ECR, AWS IAM, Amazon CloudWatch, Amazon RDS for MySQL and AWS Secrets Manager |
 | Deployment date | DD Month YYYY |
 | Application URL | Add your application URL |
 
@@ -203,6 +203,28 @@ Record significant architecture decisions, including changes from the proposed d
 | Context | Worker nodes need reliable access to the Kubernetes API, while I need to administer the cluster from my workstation. |
 | Decision | Enable the private API endpoint for node communication and the public endpoint restricted to my workstation's public IPv4 /32. |
 | Consequences | Nodes reach the API within the VPC. Workstation access is limited to the configured address, which must be updated through Terraform if my public IP changes. |
+
+### RDS engine and lifecycle settings
+
+I deployed MySQL 8.4.11 with parameter family mysql8.4 instead of the
+course's MySQL 8.0 reference. This decision followed the support-lifecycle
+review performed before provisioning. Extended Support enrollment is
+explicitly disabled.
+
+The dev instance uses db.t4g.micro, Single-AZ, encrypted gp2 storage
+starting at 20 GiB, a 30 GiB autoscaling ceiling and seven-day backups.
+It is not publicly accessible and uses the existing RDS security group,
+allowing MySQL traffic from the EKS node security group.
+
+Prod is configured but not deployed. It uses 30-day backups, deletion
+protection and a required final snapshot. These stronger safeguards
+follow the backlog and review tutorial where they differ from the
+technical specification.
+
+I manually initialized the existing application SQL through an EKS debug
+pod, in Customers, Vets, then Visits order. All seven tables and expected
+seed-data counts were verified. Application runtime and Connector/J
+connectivity remain pending.
 
 If you followed the proposed architecture without changes, write: **“No architecture changes were made.”**
 
@@ -379,6 +401,20 @@ terraform -chdir=terraform/environments/dev plan -out=ecr-dev.plan
 terraform -chdir=terraform/environments/dev apply ecr-dev.plan
 ```
 
+I reviewed and applied rds-dev.plan, which added six resources with
+zero changes and zero destroys. The RDS instance became available with
+MySQL 8.4.11, and its parameter group was in sync.
+
+Terraform generated the database credentials and stored them in
+petclinic/dev/rds-credentials in Secrets Manager. Sensitive values are
+redacted from normal Terraform output but remain present in Terraform
+state, which uses the protected remote backend.
+
+From a temporary EKS debug pod, I connected using TLS VERIFY_IDENTITY.
+I verified the databases, utf8mb4 character set, utf8mb4_unicode_ci
+collation and active TLS cipher. I then initialized the seven application
+tables and confirmed the expected demonstration-data counts.
+
 #### Screenshot A4-1 — Successful Infrastructure Provisioning
 
 Add a screenshot showing successful infrastructure provisioning. For Terraform, show the completed `terraform apply` output. If provisioning runs through a pipeline, show the successful run.
@@ -391,6 +427,8 @@ Include the reviewed plan summary if your workflow uses a plan and approval step
 ![Screenshot A4-1](screenshots/s4-dev-eks-apply.png)
 ![Screenshot A4-1](screenshots/s5-dev-ecr-plan.png)
 ![Screenshot A4-1](screenshots/s5-dev-ecr-apply.png)
+![RDS plan](screenshots/s6-dev-rds-plan.png)
+![RDS apply](screenshots/s6-dev-rds-apply.png)
 
 ---
 
@@ -415,6 +453,11 @@ Add screenshots showing the cloud resources created for your individual project,
 ![Screenshot A4-2](screenshots/s5-ecr-image-arm64.png)
 ![Screenshot A4-2](screenshots/s5-ecr-app-image-scan.png)
 ![Screenshot A4-2](screenshots/s5-ecr-pull-test.png)
+![RDS instance settings](screenshots/s6-rds-instance-details.png)
+![Database secret metadata](screenshots/s6-rds-secret-metadata.png)
+![Initial databases and empty schema](screenshots/s6-rds-databases-tables.png)
+![MySQL parameters and TLS](screenshots/s6-rds-parameters-tls.png)
+![Seven initialized tables](screenshots/s6-rds-schema-initialized.png)
 
 
 ### Step 3 — Deploy the Application
