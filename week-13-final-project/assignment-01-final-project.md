@@ -104,7 +104,7 @@ Record your individual platform repository and cloud deployment details.
 | Individual platform repository URL | https://github.com/GodLoN/petclinic-platform.git |
 | Cloud platform | AWS |
 | Cloud region | eu-central-1 |
-| Cloud services used | Amazon S3, Amazon DynamoDB, Amazon VPC, Amazon EKS, Amazon EC2, Amazon ECR, AWS IAM, Amazon CloudWatch, Amazon RDS for MySQL and AWS Secrets Manager |
+| Cloud services used | Amazon S3, Amazon DynamoDB, Amazon VPC, Amazon EKS, Amazon EC2, Amazon ECR, AWS IAM, AWS STS, Amazon CloudWatch, Amazon RDS for MySQL and AWS Secrets Manager |
 | Deployment date | DD Month YYYY |
 | Application URL | Add your application URL |
 
@@ -226,6 +226,22 @@ pod, in Customers, Vets, then Visits order. All seven tables and expected
 seed-data counts were verified. Application runtime and Connector/J
 connectivity remain pending.
 
+### Secret delivery with External Secrets Operator
+
+| Field | Your response |
+| --- | --- |
+| Decision name | External Secrets Operator with least-privilege IRSA |
+| Decision status | Accepted; database credential synchronization verified in dev |
+| Context | Workloads need secrets from AWS Secrets Manager without static AWS credentials in the cluster. |
+| Decision | Install External Secrets Operator (ESO) chart 2.15.0 with Helm. Reuse the existing petclinic/dev/rds-credentials secret without modifying its values. Create the OpenAI secret container in Terraform without a value. |
+| Consequences | The aws-secrets-manager ClusterSecretStore serves the petclinic-dev namespace. The petclinic-db-credentials ExternalSecret uses refreshPolicy Periodic and refreshInterval 1h. OpenAI synchronization and application-pod consumption remain pending. |
+
+The ESO IAM policy allows only `secretsmanager:GetSecretValue` and
+`secretsmanager:DescribeSecret` on the exact ARNs of the dev RDS and OpenAI
+secrets. The role trust policy requires the cluster's OIDC provider, the
+subject `system:serviceaccount:external-secrets:external-secrets-sa` and the
+audience `sts.amazonaws.com`.
+
 If you followed the proposed architecture without changes, write: **“No architecture changes were made.”**
 
 ---
@@ -332,6 +348,12 @@ scripts/build-push-images.sh accepts --env, --tag, --region,
 --app-repo and --builder. The petclinic-arm64 Buildx builder supports
 linux/arm64 through ARM64 emulation.
 
+scripts/install-eso.sh installs ESO, scripts/apply-secrets-config.sh
+applies the namespace, ClusterSecretStore and database ExternalSecret from
+k8s/base, and scripts/verify-db-secret.sh compares the synchronized values
+with Secrets Manager while printing only the result. ESO Helm values are in
+helm-values/external-secrets.yaml.
+
 No credentials, local variable values or Terraform state are included
 in this submission.
 
@@ -415,6 +437,32 @@ I verified the databases, utf8mb4 character set, utf8mb4_unicode_ci
 collation and active TLS cipher. I then initialized the seven application
 tables and confirmed the expected demonstration-data counts.
 
+For Section 8, I applied the dev secrets plan, which added four resources
+with zero changes and zero destroys: the OpenAI secret container, the ESO
+IAM policy, the IAM role and the policy attachment. The existing RDS secret
+was reused without modifying its values. The new OpenAI secret container has
+no value.
+
+I installed ESO chart 2.15.0. All three ESO pods were Running and 1/1 Ready
+with zero restarts. The aws-secrets-manager ClusterSecretStore is Ready and
+Valid, and the petclinic-db-credentials ExternalSecret is Ready=True with
+reason SecretSynced. The verification script reported MATCH for both the
+username and password keys of the target Kubernetes Secret against Secrets
+Manager.
+
+```bash
+terraform -chdir=terraform/environments/dev plan -out=secrets-dev.plan
+terraform -chdir=terraform/environments/dev apply secrets-dev.plan
+
+./scripts/install-eso.sh --env dev --execute
+./scripts/apply-secrets-config.sh --env dev --execute
+./scripts/verify-db-secret.sh --env dev
+```
+
+OpenAI synchronization and application-pod consumption of the secrets remain
+pending. Section 7 domain delegation and HTTPS verification also remain
+pending.
+
 #### Screenshot A4-1 — Successful Infrastructure Provisioning
 
 Add a screenshot showing successful infrastructure provisioning. For Terraform, show the completed `terraform apply` output. If provisioning runs through a pipeline, show the successful run.
@@ -429,6 +477,8 @@ Include the reviewed plan summary if your workflow uses a plan and approval step
 ![Screenshot A4-1](screenshots/s5-dev-ecr-apply.png)
 ![RDS plan](screenshots/s6-dev-rds-plan.png)
 ![RDS apply](screenshots/s6-dev-rds-apply.png)
+![Secrets and ESO IAM plan summary](screenshots/s8-dev-secrets-plan.png)
+![Secrets and ESO IAM apply](screenshots/s8-dev-secrets-apply.png)
 
 ---
 
@@ -458,6 +508,9 @@ Add screenshots showing the cloud resources created for your individual project,
 ![Initial databases and empty schema](screenshots/s6-rds-databases-tables.png)
 ![MySQL parameters and TLS](screenshots/s6-rds-parameters-tls.png)
 ![Seven initialized tables](screenshots/s6-rds-schema-initialized.png)
+![ESO installation and pod status](screenshots/s8-eso-install.png)
+![ClusterSecretStore and ExternalSecret status](screenshots/s8-eso-secret-synced.png)
+![Database secret key comparison](screenshots/s8-db-secret-verification.png)
 
 
 ### Step 3 — Deploy the Application
@@ -690,6 +743,20 @@ The replacement test image scan completed successfully with 3 HIGH,
 12 MEDIUM and 6 LOW findings. This confirmed scanning worked for that
 image; it did not resolve the vulnerabilities or make hello-world
 supported.
+
+#### Supplementary Evidence — ESO Duplicate STS Audience
+
+- **Problem:** AWS STS rejected the ESO web identity token with
+  `InvalidIdentityToken` because it carried a duplicated audience.
+- **Confirmed cause:** The ClusterSecretStore set
+  `serviceAccountRef.audiences`. ESO v2.15.0 appends that setting to its
+  default audience, `sts.amazonaws.com`, producing a two-audience token.
+- **Fix:** Claude Code confirmed the behavior in ESO v2.15.0, removed the redundant audiences setting and applied the corrected store. I verified synchronization and ran the comparison script; both keys returned MATCH.
+- **Verification:** The ClusterSecretStore became Ready and Valid, the
+  database ExternalSecret reached SecretSynced, and both database keys
+  matched Secrets Manager.
+
+![ESO synchronization after the fix](screenshots/s8-eso-secret-synced.png)
 
 ---
 
