@@ -104,9 +104,9 @@ Record your individual platform repository and cloud deployment details.
 | Individual platform repository URL | https://github.com/GodLoN/petclinic-platform.git |
 | Cloud platform | AWS |
 | Cloud region | eu-central-1 |
-| Cloud services used | Amazon S3, Amazon DynamoDB, Amazon VPC, Amazon EKS, Amazon EC2, Amazon ECR, AWS IAM, AWS STS, Amazon CloudWatch, Amazon RDS for MySQL and AWS Secrets Manager |
-| Deployment date | DD Month YYYY |
-| Application URL | Add your application URL |
+| Cloud services used | Amazon S3, Amazon DynamoDB, Amazon VPC, Amazon EKS, Amazon EC2, Amazon ECR, AWS IAM, AWS STS, Amazon Route 53, AWS Certificate Manager, Elastic Load Balancing (ALB), Amazon CloudWatch, Amazon RDS for MySQL and AWS Secrets Manager |
+| Deployment date | 25–26 November 2026 (dev only; seven of eight services) |
+| Application URL | https://petclinic-dev.godlonlabs.com.ng |
 
 ---
 
@@ -223,8 +223,9 @@ technical specification.
 
 I manually initialized the existing application SQL through an EKS debug
 pod, in Customers, Vets, then Visits order. All seven tables and expected
-seed-data counts were verified. Application runtime and Connector/J
-connectivity remain pending.
+seed-data counts were verified. After the Section 9 deployment, application
+read requests returned data from RDS through Connector/J with
+`sslMode=VERIFY_IDENTITY`. Write requests have not been tested.
 
 ### Secret delivery with External Secrets Operator
 
@@ -234,13 +235,36 @@ connectivity remain pending.
 | Decision status | Accepted; database credential synchronization verified in dev |
 | Context | Workloads need secrets from AWS Secrets Manager without static AWS credentials in the cluster. |
 | Decision | Install External Secrets Operator (ESO) chart 2.15.0 with Helm. Reuse the existing petclinic/dev/rds-credentials secret without modifying its values. Create the OpenAI secret container in Terraform without a value. |
-| Consequences | The aws-secrets-manager ClusterSecretStore serves the petclinic-dev namespace. The petclinic-db-credentials ExternalSecret uses refreshPolicy Periodic and refreshInterval 1h. OpenAI synchronization and application-pod consumption remain pending. |
+| Consequences | The aws-secrets-manager ClusterSecretStore serves the petclinic-dev namespace. The petclinic-db-credentials ExternalSecret uses refreshPolicy Periodic and refreshInterval 1h. The database services consume petclinic-db-credentials through secretKeyRef. OpenAI synchronization and consumption remain pending. |
 
 The ESO IAM policy allows only `secretsmanager:GetSecretValue` and
 `secretsmanager:DescribeSecret` on the exact ARNs of the dev RDS and OpenAI
 secrets. The role trust policy requires the cluster's OIDC provider, the
 subject `system:serviceaccount:external-secrets:external-secrets-sa` and the
 audience `sts.amazonaws.com`.
+
+### Public ingress and TLS
+
+| Field | Your response |
+| --- | --- |
+| Decision name | ALB ingress with a hostname-specific ACM certificate |
+| Decision status | Accepted; verified in dev |
+| Context | The domain is registered outside AWS and the application needs a public HTTPS endpoint. |
+| Decision | Delegate godlonlabs.com.ng to a Route 53 hosted zone, validate an ACM certificate for petclinic-dev.godlonlabs.com.ng only, use the AWS Load Balancer Controller for the ALB, and point a Route 53 alias at it. Apply TLS policy ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09. |
+| Consequences | HTTP redirects to HTTPS. TLS 1.2 and 1.3 are accepted; 1.0 and 1.1 are rejected. Post-quantum key negotiation is untested. |
+
+**Known limitation:** Public demo write routes and some Actuator endpoints are
+accessible without authentication.
+
+### Kubernetes deployment in dev
+
+| Field | Your response |
+| --- | --- |
+| Decision name | Kustomize deployment of seven services on three nodes |
+| Decision status | Accepted for dev; Helm and Argo CD from the proposed design are not yet implemented |
+| Context | The services need ordered startup, database TLS and enough node capacity. |
+| Decision | Render Kustomize manifests and apply them with kubectl. Scale dev to three nodes. Pin the Spring configuration repository commit in Config Server. |
+| Consequences | Seven services run in dev. GenAI is pending its OpenAI secret. Prod is not deployed. |
 
 If you followed the proposed architecture without changes, write: **“No architecture changes were made.”**
 
@@ -354,6 +378,11 @@ k8s/base, and scripts/verify-db-secret.sh compares the synchronized values
 with Secrets Manager while printing only the result. ESO Helm values are in
 helm-values/external-secrets.yaml.
 
+scripts/install-lb-controller.sh installs the AWS Load Balancer Controller,
+scripts/render-ingress.sh renders the Ingress, and scripts/render-k8s.sh
+renders the manifests under k8s/ for deployment. The platform repository
+checkpoint for this progress is commit 3d00a6b.
+
 No credentials, local variable values or Terraform state are included
 in this submission.
 
@@ -416,7 +445,7 @@ I built and pushed all eight application images with tag v1.0.0,
 verified each tag and digest in ECR, and confirmed the API Gateway
 image supports linux/arm64. Its private-registry pull test succeeded.
 Its scan reported 4 HIGH, 12 MEDIUM and 6 LOW findings, which remain
-documented for remediation. Application runtime verification is pending.
+documented for remediation.
 
 ```bash
 terraform -chdir=terraform/environments/dev plan -out=ecr-dev.plan
@@ -459,9 +488,20 @@ terraform -chdir=terraform/environments/dev apply secrets-dev.plan
 ./scripts/verify-db-secret.sh --env dev
 ```
 
-OpenAI synchronization and application-pod consumption of the secrets remain
-pending. Section 7 domain delegation and HTTPS verification also remain
-pending.
+OpenAI synchronization remains pending.
+
+For Section 7, I applied the DNS foundation (six resources added), then the
+certificate validation (one added) and the ALB alias record (one added), each
+with zero changes and zero destroys. I verified public delegation of
+godlonlabs.com.ng to the Route 53 nameservers, ACM certificate status ISSUED
+and the Route 53 alias to the ALB.
+
+The ALB has two listeners and three rules: the HTTP redirect, HTTPS host and
+path forwarding to the API Gateway, and the HTTPS default 404. The applied TLS
+policy is ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09. TLS 1.2 and 1.3 were
+accepted and 1.0 and 1.1 rejected. Post-quantum negotiation was not tested.
+
+For Section 9, I scaled dev to three Ready nodes.
 
 #### Screenshot A4-1 — Successful Infrastructure Provisioning
 
@@ -479,6 +519,10 @@ Include the reviewed plan summary if your workflow uses a plan and approval step
 ![RDS apply](screenshots/s6-dev-rds-apply.png)
 ![Secrets and ESO IAM plan summary](screenshots/s8-dev-secrets-plan.png)
 ![Secrets and ESO IAM apply](screenshots/s8-dev-secrets-apply.png)
+![DNS foundation apply](screenshots/s7-dev-dns-apply.png)
+![Certificate validation plan summary](screenshots/s7-certificate-validation-plan.png)
+![Certificate validation apply](screenshots/s7-certificate-validation-applied.png)
+![ALB alias apply](screenshots/s7-dns-alias-applied.png)
 
 ---
 
@@ -511,6 +555,20 @@ Add screenshots showing the cloud resources created for your individual project,
 ![ESO installation and pod status](screenshots/s8-eso-install.png)
 ![ClusterSecretStore and ExternalSecret status](screenshots/s8-eso-secret-synced.png)
 ![Database secret key comparison](screenshots/s8-db-secret-verification.png)
+![Public DNS delegation](screenshots/s7-dns-delegation.png)
+![Route 53 certificate validation record](screenshots/s7-route53-validation-cname.png)
+![Load Balancer Controller status](screenshots/s7-lb-controller-install.png)
+![Ingress ALB address](screenshots/s7-ingress-alb-address.png)
+![Ingress details](screenshots/s7-ingress-details.png)
+![Route 53 ALB alias](screenshots/s7-route53-app-alias.png)
+
+Pre-hardening evidence, captured before the TLS policy update:
+
+![Pre-hardening evidence: ALB listeners before the TLS policy update](screenshots/s7-alb-listener-rules.png)
+
+![HTTPS listener rules](screenshots/s7-alb-https-forwarding-rule.png)
+![Applied TLS policy verification summary](screenshots/s7-alb-tls-policy-verification.png)
+![Three Ready dev nodes](screenshots/s9-dev-node-scale-applied.png)
 
 
 ### Step 3 — Deploy the Application
@@ -519,15 +577,49 @@ Add screenshots showing the cloud resources created for your individual project,
 
 Briefly explain how you deployed Spring Petclinic to Kubernetes. Include the commands you ran or the deployment pipeline link.
 
-Pending. Application images are available in ECR, but the Spring Petclinic application has not yet been deployed to Kubernetes.
+I deployed seven services to the petclinic-dev namespace with Kustomize:
+config-server, discovery-server, api-gateway, customers-service,
+visits-service, vets-service and admin-server. All were 1/1 Ready with zero
+restarts at verification. GenAI is not deployed because its OpenAI secret has
+no value. Prod is not deployed.
+
+```bash
+./scripts/render-k8s.sh --env dev
+kubectl apply -f k8s/base/namespaces/petclinic-dev.yaml
+kubectl apply -k k8s/.rendered/dev -l app.kubernetes.io/name=config-server
+kubectl apply -k k8s/.rendered/dev -l app.kubernetes.io/name=discovery-server
+kubectl apply -k k8s/.rendered/dev -l 'app.kubernetes.io/name in (rds-ca,customers-service)'
+kubectl apply -k k8s/.rendered/dev -l 'app.kubernetes.io/name in (vets-service,visits-service)'
+kubectl apply -k k8s/.rendered/dev -l app.kubernetes.io/name=api-gateway
+kubectl apply -k k8s/.rendered/dev -l app.kubernetes.io/name=admin-server
+```
+
+Config Server uses corrected probes (TCP startup and liveness, and readiness on
+`/application/default`) and serves the pinned configuration commit
+`323993ce2519c6d02df63e08bf4458d123d3b611`. I checked the served commit through
+a localhost port-forward. Also through localhost, Customers returned 10 owners.
+One Customers Service endpoint was verified.
+
+I changed the API Gateway resources and verified them in the running pod:
+requests 128m CPU and 256Mi memory, limits 500m CPU and 512Mi memory.
 
 #### Screenshots A4-3 — Build and Application Deployment
 
 Add a screenshot of your successful image build-and-push workflow and a screenshot showing the application deployment succeeded. For the reference workflow, show GitHub Actions and ArgoCD applications marked `Synced` and `Healthy`. If you chose different tools, show equivalent results and explain the choice in your architecture decisions.
 
-Initial image preparation is complete: all eight application images were built locally using the platform helper and pushed to private ECR repositories as v1.0.0. GitHub Actions automation and application deployment evidence will be added when those stages are implemented.
+Initial image preparation is complete: all eight application images were built locally using the platform helper and pushed to private ECR repositories as v1.0.0. The dev application deployment was applied manually with kubectl. GitHub Actions automation and Argo CD are not yet implemented.
 
 ![Screenshot A4-3](screenshots/s5-app-images-build-push.png)
+![Config Server rollout](screenshots/s9-config-server-rollout.png)
+![Config Server pinned commit through localhost](screenshots/s9-config-server-response.png)
+![Discovery Server rollout](screenshots/s9-discovery-server-rollout.png)
+![Customers rollout](screenshots/s9-customers-service-rollout.png)
+![Customers endpoint and localhost owner count](screenshots/s9-customers-read-verification.png)
+![Vets and Visits rollout](screenshots/s9-domain-services-rollout.png)
+![Initial API Gateway rollout](screenshots/s9-api-gateway-rollout.png)
+![API Gateway resources before the change](screenshots/s9-api-gateway-resources-before.png)
+![API Gateway resource diff](screenshots/s9-api-gateway-resource-change.png)
+![API Gateway rollout and Deployment resources after the change](screenshots/s9-api-gateway-resources-after.png)
 
 ---
 
@@ -543,20 +635,29 @@ Replace `<application-namespace>` with your application’s namespace.
 
 Add a screenshot showing the application pods in the `Running` state, with all containers ready in the `READY` column. Explain any pods that are not running or ready.
 
-Add your screenshot here.
+![Seven services Running and Ready in petclinic-dev](screenshots/s9-seven-services-running.png)
+
+All seven deployed pods are 1/1 Running with zero restarts. GenAI has no pod
+because its OpenAI secret has no value.
 
 ### Startup Dependencies
 
 Briefly explain:
 
 1. How the application services receive their configuration.
-Write your answer here.
+Config Server serves the pinned commit of the Spring configuration repository.
+Kustomize-generated ConfigMaps supply environment settings, and database
+services read credentials from petclinic-db-credentials through secretKeyRef.
 
 2. How services discover and connect to one another.
-Write your answer here.
+Client services register with Eureka at discovery-server:8761, and the API
+Gateway uses it to find backends. Config Server and Discovery Server do not
+register themselves.
 
 3. How your deployment checks that services are ready to receive traffic.
-Write your answer here.
+Init containers wait for dependencies. Config Server readiness requests
+`/application/default`; the other services use `/actuator/health/readiness`.
+The ALB health check uses `/actuator/health`.
 
 ---
 
@@ -568,7 +669,7 @@ Verify that Spring Petclinic works correctly through your individual cloud deplo
 
 ### Application URL
 
-**Application URL:** Add your deployed application URL here.
+**Application URL:** https://petclinic-dev.godlonlabs.com.ng
 
 Complete the following checks using this deployment.
 
@@ -578,7 +679,22 @@ Complete the following checks using this deployment.
 
 Open your application URL and add a screenshot showing the Spring Petclinic homepage, with the URL visible in the browser.
 
-Add your screenshot here.
+**Public HTTPS checks:** HTTP returned a 301 redirect to HTTPS, and the HTTPS
+homepage returned 200. The certificate CN matches
+petclinic-dev.godlonlabs.com.ng, the issuer is Amazon RSA 2048 S20, and it
+expires on 11 June 2027, 19:44:43 UTC.
+
+![Public HTTPS homepage](screenshots/s7-public-https-homepage.png)
+![Certificate viewed in the browser](screenshots/s7-acm-certificate.png)
+![HTTP redirect and HTTPS status](screenshots/s7-https-verification.png)
+
+Pre-hardening evidence, captured before the TLS policy update:
+
+![Pre-hardening evidence: TLS 1.2 handshake and certificate details](screenshots/s7-tls-handshake.png)
+
+**Localhost check (port-forward, not public):**
+
+![Homepage through localhost](screenshots/s9-petclinic-homepage-portforward.png)
 
 ---
 
@@ -586,7 +702,10 @@ Add your screenshot here.
 
 Navigate to **Find Owners** and search without entering a name. Add a screenshot showing the returned owners list.
 
-Add your screenshot here.
+Partially verified: the public HTTPS owners read returned 200. A screenshot of
+the owners list in the browser is pending.
+
+![Public API read summary](screenshots/s7-alb-tls-policy-verification.png)
 
 ---
 
@@ -610,13 +729,18 @@ Add your screenshot here.
 
 Open the **Veterinarians** page. Add a screenshot showing the veterinarians and their specialties.
 
-Add your screenshot here.
+Partially verified: the public HTTPS vets read returned 200 (see the summary
+under A5-2). A screenshot of the Veterinarians page is pending.
 
 ### Functional Test Summary
 
 Briefly state whether all five checks passed. If any check failed, describe the issue and its current status.
 
-Write your response here.
+Not all five checks are complete. The homepage check passed over public HTTPS.
+Owners and vets reads returned 200, but their browser screenshots are pending.
+Pet details with visit history and adding a visit have not been verified.
+Monitoring checks A6-2 to A6-5, GenAI deployment and prod deployment remain
+pending.
 
 ---
 
@@ -634,11 +758,15 @@ Use the tools listed below, or the equivalent tools selected for your architectu
 
 Open the Eureka dashboard. Take a screenshot showing the registered application services.
 
-Add your screenshot here.
+![Eureka dashboard through a localhost port-forward](screenshots/s9-eureka-registration.png)
 
 **List the registered services. If an expected service is missing, explain why.**
 
-Write your answer here.
+Checked through a localhost port-forward. The screenshot shows ADMIN-SERVER,
+API-GATEWAY, CUSTOMERS-SERVICE and VETS-SERVICE as UP. The platform deployment
+record also lists VISITS-SERVICE as UP; it is below the visible area of the
+screenshot. GenAI is not deployed. Config Server and Discovery Server do not
+register by configuration.
 
 ---
 
