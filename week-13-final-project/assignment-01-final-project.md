@@ -105,8 +105,23 @@ Record your individual platform repository and cloud deployment details.
 | Cloud platform | AWS |
 | Cloud region | eu-central-1 |
 | Cloud services used | Amazon S3, Amazon DynamoDB, Amazon VPC, Amazon EKS, Amazon EC2, Amazon ECR, AWS IAM, AWS STS, Amazon Route 53, AWS Certificate Manager, Elastic Load Balancing (ALB), Amazon CloudWatch, Amazon RDS for MySQL and AWS Secrets Manager |
-| Deployment date | 25–26 November 2026 (dev only; seven of eight services) |
+| Deployment tooling | Terraform for AWS infrastructure; Helm 3.22.1 with the generic chart `helm/petclinic-service` for the seven dev services; kubectl and platform scripts for shared Kubernetes resources. GitHub Actions and Argo CD are not yet implemented. |
+| Deployment date | 25–27 November 2026 (dev only; seven of eight services) |
+| Deployment status | Dev: seven of eight services deployed, all Helm-managed as verified on 27 November 2026; GenAI is pending its real OpenAI secret. Prod: render-only, not deployed. |
 | Application URL | https://petclinic-dev.godlonlabs.com.ng |
+
+**Service inventory (dev, as verified on 27 November 2026)**
+
+| Service | Port | Section 9 deployment | Current management | Release revision |
+| --- | --- | --- | --- | --- |
+| config-server | 8888 | Kustomize | Helm release | 1 |
+| discovery-server | 8761 | Kustomize | Helm release | 1 |
+| api-gateway | 8080 | Kustomize | Helm release | 2 |
+| customers-service | 8081 | Kustomize | Helm release | 1 |
+| visits-service | 8082 | Kustomize | Helm release | 1 |
+| vets-service | 8083 | Kustomize | Helm release | 1 |
+| admin-server | 9090 | Kustomize | Helm release | 1 |
+| genai-service | 8084 | Not deployed | Not deployed; pending its OpenAI secret | None |
 
 ---
 
@@ -179,6 +194,8 @@ flowchart TB
 User traffic enters through the load balancer and reaches the API Gateway on EKS. The gateway uses Eureka to discover the backend services. Customers, Visits, and Vets connect to RDS MySQL. Config Server supplies centralized application settings, and External Secrets Operator delivers runtime secrets from AWS Secrets Manager.
 
 Terraform provisions the AWS infrastructure. GitHub Actions builds and pushes images to ECR, and Argo CD deploys the Helm-managed workloads to EKS. Spring Boot Admin, Prometheus, Grafana, and Zipkin provide health monitoring, metrics, dashboards, and traces. The diagram shows representative configuration, discovery, deployment, and monitoring connections.
+
+**Implementation status (27 November 2026):** the diagram and the two paragraphs above describe the proposed design. In dev, the seven deployed services are Helm releases applied manually with the Helm CLI. Argo CD, GitHub Actions, Prometheus, Grafana and Zipkin are not yet implemented.
 
 Dev repositories use MUTABLE tags and prod configuration uses IMMUTABLE tags, following the project specification. Because the Udemy assignment assumes immutable repositories, I demonstrated overwrite rejection in a temporary immutable repository and deleted it afterward.
 
@@ -260,11 +277,41 @@ accessible without authentication.
 
 | Field | Your response |
 | --- | --- |
-| Decision name | Kustomize deployment of seven services on three nodes |
-| Decision status | Accepted for dev; Helm and Argo CD from the proposed design are not yet implemented |
+| Decision name | Kustomize deployment of seven services on three nodes (Section 9) |
+| Decision status | Used for the initial dev deployment; replaced by Helm releases for the seven services in Section 10 |
 | Context | The services need ordered startup, database TLS and enough node capacity. |
 | Decision | Render Kustomize manifests and apply them with kubectl. Scale dev to three nodes. Pin the Spring configuration repository commit in Config Server. |
-| Consequences | Seven services run in dev. GenAI is pending its OpenAI secret. Prod is not deployed. |
+| Consequences | Seven services were deployed to dev from these manifests. The three-node size and pinned configuration commit still apply. The old rendered Kustomize directory must not be bulk applied or deleted against the Helm-managed workloads. |
+
+### Helm packaging
+
+| Field | Your response |
+| --- | --- |
+| Decision name | One generic Helm chart with one release per service |
+| Decision status | Accepted; seven dev releases deployed. Prod is render-only |
+| Context | The services use the same kinds of Kubernetes objects but differ in ports, configuration, dependencies and database settings. |
+| Decision | Use `helm/petclinic-service` for every service, with the release name equal to the service name. Values apply in order: chart `values.yaml`, `helm-values/{service}.yaml`, `helm-values/{env}.yaml`, then the image registry (and the database host for database services) at run time. |
+| Consequences | Each release owns its Deployment, Service, ServiceAccount and ConfigMap `{service}-config`, plus an HPA and PodDisruptionBudget when enabled. The shared namespace, Ingress, RDS CA ConfigMap and External Secrets Operator (ESO) resources were not adopted. The registry and database host are not committed, so each install or upgrade supplies all value layers without `--reuse-values`. |
+
+### Adopting the running workloads
+
+| Field | Your response |
+| --- | --- |
+| Decision name | In-place Helm adoption, one service at a time |
+| Decision status | Accepted for dev; failed-adoption recovery and return to Kustomize are untested |
+| Context | The seven services were already running from Kustomize manifests. |
+| Decision | Rehearse with Admin Server in an isolated namespace, then adopt each service with `--take-ownership`, without `--atomic` or `--force` and without deleting workloads first. |
+| Consequences | Deployments, Services and ServiceAccounts kept their UIDs. Each adoption restarted the pod; with `maxSurge: 0` and `maxUnavailable: 1`, that interrupts the service. Limited node memory required approved temporary cordons for some changes. |
+
+### Optional pod annotations
+
+| Field | Your response |
+| --- | --- |
+| Decision name | Optional, validated `podAnnotations` in the generic chart |
+| Decision status | Accepted; deployed on api-gateway in release revision 2 |
+| Context | A service may need pod annotations, such as a Prometheus scrape hint, without a service-specific template. |
+| Decision | Add `podAnnotations` with default `{}`, render it at `spec.template.metadata.annotations`, accept any valid annotation name with a string value, and reserve `checksum/config`. Set `prometheus.io/scrape: "true"` for api-gateway only. |
+| Consequences | A pod-template change rolls the pod, which interrupts the gateway in dev. Prometheus is not deployed, so this provides annotation support, not metric scraping. |
 
 If you followed the proposed architecture without changes, write: **“No architecture changes were made.”**
 
@@ -355,8 +402,8 @@ Create the required cloud infrastructure and deploy Spring Petclinic to Kubernet
 List the tools and configuration needed to run your deployment. Include the relevant configuration file names and required variable names. Do not include secret values.
 
 I used WSL Ubuntu, Git, VS Code, Claude Code, Terraform 1.9.8,
-AWS CLI v2, kubectl, Docker Engine, Docker Buildx, OpenJDK 17
-and the application's Maven wrapper.
+AWS CLI v2, kubectl, Helm 3.22.1, Docker Engine, Docker Buildx,
+OpenJDK 17 and the application's Maven wrapper.
 
 AWS CLI authentication targets my project account in eu-central-1.
 Terraform uses terraform/environments/dev/backend.tf and local,
@@ -381,7 +428,11 @@ helm-values/external-secrets.yaml.
 scripts/install-lb-controller.sh installs the AWS Load Balancer Controller,
 scripts/render-ingress.sh renders the Ingress, and scripts/render-k8s.sh
 renders the manifests under k8s/ for deployment. The platform repository
-checkpoint for this progress is commit 3d00a6b.
+checkpoint for the Section 9 deployment is commit 3d00a6b.
+
+For Section 10, scripts/validate-helm.sh validates the generic chart for all
+eight services in dev and prod without installing anything. Section 10
+commits are listed under Step 3.
 
 No credentials, local variable values or Terraform state are included
 in this submission.
@@ -393,18 +444,24 @@ in this submission.
 - AWS CLI
 - Terraform 1.9.8
 - kubectl 1.37.1
+- Helm 3.22.1
 
 ##### Configuration File Name
 - backend.tf
 - providers.tf 
 - versions.tf
 - local terraform.tfvars
+- helm/petclinic-service/values.yaml
+- helm-values/{service}.yaml
+- helm-values/dev.yaml
 
 ##### Required variables
 - aws_region 
 - project
 - environment
 - eks_public_access_cidrs
+- image.registry (Helm value supplied at run time)
+- database.host (Helm value supplied at run time for the three database services)
 
 #### Commands Used
 
@@ -577,11 +634,20 @@ Pre-hardening evidence, captured before the TLS policy update:
 
 Briefly explain how you deployed Spring Petclinic to Kubernetes. Include the commands you ran or the deployment pipeline link.
 
+The seven deployed dev services were first deployed with Kustomize (Section 9)
+and are now Helm releases (Section 10). GenAI is not deployed because its OpenAI
+secret has no value. Prod is render-only.
+
+#### Section 9 — Initial Kustomize deployment (historical)
+
 I deployed seven services to the petclinic-dev namespace with Kustomize:
 config-server, discovery-server, api-gateway, customers-service,
 visits-service, vets-service and admin-server. All were 1/1 Ready with zero
-restarts at verification. GenAI is not deployed because its OpenAI secret has
-no value. Prod is not deployed.
+restarts at verification.
+
+**Do not rerun these commands against the current environment, even with a
+selector.** Do not bulk apply or delete `k8s/.rendered/dev`: an apply would
+overwrite Helm-managed objects and a delete would remove them.
 
 ```bash
 ./scripts/render-k8s.sh --env dev
@@ -603,13 +669,159 @@ One Customers Service endpoint was verified.
 I changed the API Gateway resources and verified them in the running pod:
 requests 128m CPU and 256Mi memory, limits 500m CPU and 512Mi memory.
 
+#### Section 10 — Helm packaging and migration
+
+The generic chart `helm/petclinic-service/` (version 0.1.0) packages each service
+as its own release. An Admin Server rehearsal in an isolated namespace passed
+adoption, upgrade and rollback before I adopted the running dev objects one
+service at a time. The decisions are recorded in A2.
+
+Adoption command pattern:
+
+```bash
+helm upgrade --install "$SERVICE" helm/petclinic-service -n petclinic-dev \
+  -f "helm-values/$SERVICE.yaml" -f helm-values/dev.yaml \
+  --set-string image.registry="$REGISTRY" \
+  --take-ownership
+kubectl -n petclinic-dev rollout status "deployment/$SERVICE" --timeout=8m
+```
+
+Customers, Visits and Vets also need `--set-string database.host="$DB_HOST"`.
+
+**Migration checkpoints (2026, UTC)**
+
+| Order | Release | New pod Ready | Recorded result |
+| --- | --- | --- | --- |
+| 1 | admin-server | 26 Nov 23:51:53 | Post-adoption checks passed; no public route |
+| 2 | vets-service | 27 Nov 00:08:43 | Checks passed; sampled public Vets read failed for about 80 s |
+| 3 | visits-service | 27 Nov 00:22:10 | Checks passed; sampled public route failed for about 95 s |
+| 4 | customers-service | 27 Nov 08:21:58 | Checks passed after an approved temporary cordon; sampled public route failed for about 90 s |
+| 5 | discovery-server | 27 Nov 09:27:38 | Rollout command failed on workstation connectivity; later read-only checks passed; outage measurement incomplete |
+| 6 | config-server | 27 Nov 18:16:50 | Accepted; the response comparison gate failed as written (script exit code 4), with only temporary clone-directory names differing; outage not measured |
+| 7 | api-gateway | 27 Nov 18:53:15 | Accepted; scripted checks passed; public outage enclosing window 95–97 s (upper bound if continuous) |
+
+The platform Helm guide marks Config Server and API Gateway as accepted. It
+still shows acceptance pending for the other five releases.
+
+| Platform commit (`epic-16-helm`) | Message |
+| --- | --- |
+| `d52f7d0` | feat(helm): add service chart and verify Admin migration |
+| `a975214` | feat(helm): support optional pod annotations |
+| `4f7c9bb` | docs(helm): record Gateway pod annotations upgrade |
+
+These commits had not been pushed to the GitHub platform repository when checked
+on 28 November 2026.
+
+#### Section 10 — Optional pod annotations
+
+The chart default, in `helm/petclinic-service/values.yaml`:
+
+```yaml
+podAnnotations: {}
+```
+
+The optional entries are rendered under `spec.template.metadata.annotations` in
+`helm/petclinic-service/templates/deployment.yaml`:
+
+```yaml
+      annotations:
+        checksum/config: {{ include "petclinic.configData" . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+```
+
+The Gateway setting, in `helm-values/api-gateway.yaml`:
+
+```yaml
+podAnnotations:
+  prometheus.io/scrape: "true"
+```
+
+- The empty map is an explicit optional default; a null or omitted setting adds
+  no extra annotations.
+- The existing `checksum/config` annotation is preserved. Setting it through
+  `podAnnotations` fails the render.
+- Validation is generic, not Prometheus-specific: it accepts valid annotation
+  names with string values and rejects non-map input, non-string values and
+  invalid names.
+- Customers keeps `checksum/config` and has no `prometheus.io/scrape` annotation.
+- A Deployment's `metadata.annotations` belong to the Deployment object.
+  `spec.template.metadata.annotations` belong to the pods it creates, so changing
+  them triggers a rollout.
+- Full feature validation (`./scripts/validate-helm.sh`) passed 161 checks with
+  0 failures.
+- Prometheus is not deployed. This shows annotation support, not successful
+  scraping.
+
+#### Section 10 — API Gateway upgrade to revision 2
+
+```bash
+helm upgrade api-gateway helm/petclinic-service -n petclinic-dev \
+  -f helm-values/api-gateway.yaml -f helm-values/dev.yaml \
+  --set-string image.registry="$REGISTRY" \
+  --description "add prometheus.io/scrape pod annotation (commit a975214)"
+```
+
+| Release revision | Updated (UTC) | Status | Chart |
+| --- | --- | --- | --- |
+| 1 | 2026-11-27 18:52:20 (installed) | superseded | petclinic-service-0.1.0 |
+| 2 | 2026-11-27 20:05:20 | deployed | petclinic-service-0.1.0 |
+
+A release revision numbers each install, upgrade or rollback of one release. The
+chart version comes from `Chart.yaml` and identifies the chart package. It stayed
+at 0.1.0 although the template changed, so the revision 2 description records
+commit `a975214`.
+
+**Release state:** the revision 2 checks on 27 November recorded seven deployed
+releases: api-gateway at revision 2, with revision 1 superseded, and the other
+six unchanged at revision 1.
+
+| Check (27 November, UTC) | Result |
+| --- | --- |
+| Change | Added the scrape annotation; configuration checksum and pod spec settings unchanged |
+| Capacity | One node passed the 450Mi post-placement memory gate; the other two were temporarily cordoned, without draining |
+| Rollout | `api-gateway-7fcdbc88b7-d7l9t` Ready at 20:06:04, zero restarts, both dependency waits completed |
+| Annotation | Verified on the Deployment pod template and the running pod |
+| ALB target | Healthy and matching the Service endpoint |
+| Public reads | Three consecutive rounds passed with unchanged content (20:06:36–20:07:01) |
+| Other releases | The other six releases and their pods were unchanged |
+| Nodes | Cordons removed and verified at 20:06:19 and 20:06:26; all three nodes verified schedulable by 20:08:20 |
+
+**Rendered and live annotations match (api-gateway pod template)**
+
+| Evidence | Source | `checksum/config` | `prometheus.io/scrape` |
+| --- | --- | --- | --- |
+| Local rendering | Offline `helm template` of the committed chart and dev values with a placeholder registry, 28 November | `869fbd5b…` | `"true"` |
+| Live cluster | Revision 2 checks, 27 November 20:07 UTC: Deployment pod template and running pod | `869fbd5b…` | `"true"` |
+
+The full checksum values in the local render and the live Deployment pod template
+are identical. Customers had no scrape annotation in either local rendering or
+the live checks. These values come from terminal output and are recorded here as
+text.
+
+**Public outage:** the enclosing window was 52–54 seconds per route. This is an
+upper bound, assuming one continuous outage per route inside its window, not a
+measured exact duration. Successful samples resumed at 20:06:06.9–20:06:10.1,
+before the uncordons were verified, so recovery is not attributed to uncordoning.
+
+Gateway Helm rollback remains untested. The new pod log had no `ERROR` lines;
+its 53 `WARN` lines were not reviewed for this revision.
+
+**Udemy Assignment 10:** submitted on Udemy (my confirmation). This is separate
+from the eight-release requirement, which remains incomplete: seven releases are
+deployed and GenAI is pending.
+
 #### Screenshots A4-3 — Build and Application Deployment
 
 Add a screenshot of your successful image build-and-push workflow and a screenshot showing the application deployment succeeded. For the reference workflow, show GitHub Actions and ArgoCD applications marked `Synced` and `Healthy`. If you chose different tools, show equivalent results and explain the choice in your architecture decisions.
 
-Initial image preparation is complete: all eight application images were built locally using the platform helper and pushed to private ECR repositories as v1.0.0. The dev application deployment was applied manually with kubectl. GitHub Actions automation and Argo CD are not yet implemented.
+Initial image preparation is complete: all eight application images were built locally using the platform helper and pushed to private ECR repositories as v1.0.0. The initial dev deployment was applied manually with kubectl; the Section 10 Helm changes were also run manually. GitHub Actions automation and Argo CD are not yet implemented, so there is no Argo CD `Synced` and `Healthy` view.
 
 ![Screenshot A4-3](screenshots/s5-app-images-build-push.png)
+
+**Section 9 — initial Kustomize deployment (historical, before Helm adoption)**
+
 ![Config Server rollout](screenshots/s9-config-server-rollout.png)
 ![Config Server pinned commit through localhost](screenshots/s9-config-server-response.png)
 ![Discovery Server rollout](screenshots/s9-discovery-server-rollout.png)
@@ -620,6 +832,61 @@ Initial image preparation is complete: all eight application images were built l
 ![API Gateway resources before the change](screenshots/s9-api-gateway-resources-before.png)
 ![API Gateway resource diff](screenshots/s9-api-gateway-resource-change.png)
 ![API Gateway rollout and Deployment resources after the change](screenshots/s9-api-gateway-resources-after.png)
+
+**Section 10 — Helm migration and upgrade captures**
+
+The following are screenshots of Claude Code summaries in my terminal, not raw
+rendered manifests or raw `kubectl` or `helm` output.
+
+*Migration stages (historical; each shows the state at that time)*
+
+![Claude summary of the Admin Server Helm adoption](screenshots/s10-admin-helm-migration.png)
+
+Historical: Admin Server reported as release revision 1, with the other six services not yet migrated.
+
+![Claude summary of the Vets Helm adoption](screenshots/s10-vets-helm-migration.png)
+
+Historical: Vets reported as revision 1, with preflight, rollout and about 80 seconds of public Vets read unavailability.
+
+![Claude summary of the Visits Helm adoption](screenshots/s10-visits-helm-migration.png)
+
+Historical: Visits reported as revision 1, with health, database TLS and Eureka checks and about 95 seconds of route unavailability.
+
+![Claude summary of the Customers Helm adoption](screenshots/s10-customers-helm-migration.png)
+
+Historical: Customers reported as revision 1, with a temporary cordon later verified removed and about 90 seconds of route unavailability.
+
+![Claude summary of the Discovery Server Helm adoption](screenshots/s10-discovery-helm-migration.png)
+
+Historical: Discovery reported as revision 1 with five Eureka entries up, a delayed uncordon and an incomplete interruption measurement.
+
+![Claude summary after the Config Server Helm adoption](screenshots/s10-config-server-helm-migration.png)
+
+Historical, captured before API Gateway migrated: records the Config Server comparison gate failing as written, script exit code 4 and no measured outage.
+
+![Claude summary of the API Gateway Helm adoption](screenshots/s10-api-gateway-helm-migration.png)
+
+Historical, revision 1 while acceptance was pending: reports all seven deployed services Helm-managed and a 95–97 second upper-bound outage window.
+
+*Annotation validation and upgrade preparation (before revision 2)*
+
+![Claude summary of annotation validation and the revision 2 preflight](screenshots/s10-pod-annotations-diff.png)
+
+Reports 161 passed and 0 failed, and a preflight in which the scrape annotation was the sole change. It is a summary of validation and preflight checks, not a diff.
+
+![Claude summary of node capacity and the proposed Gateway upgrade](screenshots/s10-gateway-annotations-render.png)
+
+Shows the per-node memory gate and the proposed upgrade plan. It does not show rendered annotations.
+
+*Results after revision 2*
+
+![Claude summary of live checks after the Gateway upgrade](screenshots/s10-gateway-pod-annotations.png)
+
+Reports the live results: the new pod, the annotation on the Deployment template and pod, healthy ALB target, public reads and no annotation on Customers.
+
+![Claude summary of the API Gateway release history](screenshots/s10-gateway-helm-history.png)
+
+Reports revision 1 superseded and revision 2 deployed, both on chart version 0.1.0.
 
 ---
 
@@ -637,8 +904,12 @@ Add a screenshot showing the application pods in the `Running` state, with all c
 
 ![Seven services Running and Ready in petclinic-dev](screenshots/s9-seven-services-running.png)
 
-All seven deployed pods are 1/1 Running with zero restarts. GenAI has no pod
-because its OpenAI secret has no value.
+This is a Section 9 capture; the Helm adoptions have since replaced these pods.
+All seven deployed pods were 1/1 Running with zero restarts at that time. In the
+revision 2 checks on 27 November, the new API Gateway pod was Ready with zero
+restarts and the other six pods were unchanged and Ready; no newer
+`kubectl get pods` screenshot is included. GenAI has no pod because its OpenAI
+secret has no value.
 
 ### Startup Dependencies
 
@@ -646,8 +917,11 @@ Briefly explain:
 
 1. How the application services receive their configuration.
 Config Server serves the pinned commit of the Spring configuration repository.
-Kustomize-generated ConfigMaps supply environment settings, and database
-services read credentials from petclinic-db-credentials through secretKeyRef.
+Environment settings come from ConfigMaps: Kustomize-generated in Section 9,
+and now one `{service}-config` ConfigMap per Helm release. A `checksum/config`
+pod annotation makes a Helm upgrade that changes this data roll the pod.
+Database services read credentials from petclinic-db-credentials through
+secretKeyRef.
 
 2. How services discover and connect to one another.
 Client services register with Eureka at discovery-server:8761, and the API
@@ -682,7 +956,8 @@ Open your application URL and add a screenshot showing the Spring Petclinic home
 **Public HTTPS checks:** HTTP returned a 301 redirect to HTTPS, and the HTTPS
 homepage returned 200. The certificate CN matches
 petclinic-dev.godlonlabs.com.ng, the issuer is Amazon RSA 2048 S20, and it
-expires on 11 June 2027, 19:44:43 UTC.
+expires on 11 June 2027, 19:44:43 UTC. The browser and localhost captures below
+predate the Section 10 Helm migration.
 
 ![Public HTTPS homepage](screenshots/s7-public-https-homepage.png)
 ![Certificate viewed in the browser](screenshots/s7-acm-certificate.png)
@@ -702,8 +977,9 @@ Pre-hardening evidence, captured before the TLS policy update:
 
 Navigate to **Find Owners** and search without entering a name. Add a screenshot showing the returned owners list.
 
-Partially verified: the public HTTPS owners read returned 200. A screenshot of
-the owners list in the browser is pending.
+Partially verified: the public HTTPS owners read returned 200, including after
+API Gateway revision 2 with unchanged content. A screenshot of the owners list in
+the browser is pending.
 
 ![Public API read summary](screenshots/s7-alb-tls-policy-verification.png)
 
@@ -713,6 +989,9 @@ the owners list in the browser is pending.
 
 Open an owner’s details. Add a screenshot showing their pets and visit history.
 
+**Status:** pending; the pet details and visit history page has not been verified
+in the browser.
+
 Add your screenshot here.
 
 ---
@@ -720,6 +999,8 @@ Add your screenshot here.
 #### Screenshot A5-4 — Add a Visit
 
 Add a visit for a pet using demonstration data. Submit it, then capture a screenshot showing the new visit in the pet’s visit history.
+
+**Status:** pending; no write request has been tested.
 
 Add your screenshot here.
 
@@ -729,8 +1010,9 @@ Add your screenshot here.
 
 Open the **Veterinarians** page. Add a screenshot showing the veterinarians and their specialties.
 
-Partially verified: the public HTTPS vets read returned 200 (see the summary
-under A5-2). A screenshot of the Veterinarians page is pending.
+Partially verified: the public HTTPS vets read returned 200 (see the Section 7
+summary under A5-2), including after API Gateway revision 2 with unchanged
+content. A screenshot of the Veterinarians page is pending.
 
 ### Functional Test Summary
 
@@ -739,8 +1021,18 @@ Briefly state whether all five checks passed. If any check failed, describe the 
 Not all five checks are complete. The homepage check passed over public HTTPS.
 Owners and vets reads returned 200, but their browser screenshots are pending.
 Pet details with visit history and adding a visit have not been verified.
-Monitoring checks A6-2 to A6-5, GenAI deployment and prod deployment remain
-pending.
+
+**Current verification (27 November 2026, after API Gateway revision 2,
+20:06:36–20:07:01 UTC):** three consecutive rounds of public reads (homepage,
+owners, one owner, pet types, vets, visits, the owner aggregate and
+`/actuator/health`) returned 200 with unchanged content. The GenAI route returned
+503, as before. These were HTTP reads, not browser checks.
+
+**Remaining limitations:** no write request has been tested. Helm rollback passed
+only in the Admin Server rehearsal and is untested on the dev releases.
+Failed-adoption recovery and return to Kustomize are untested. Several Helm
+changes interrupted public routes (see A4). Monitoring checks A6-2 to A6-5, GenAI
+deployment and prod deployment remain pending.
 
 ---
 
@@ -768,11 +1060,18 @@ record also lists VISITS-SERVICE as UP; it is below the visible area of the
 screenshot. GenAI is not deployed. Config Server and Discovery Server do not
 register by configuration.
 
+This screenshot predates the Section 10 Helm migration. The revision 2 checks on
+27 November recorded five Eureka clients UP, with the API Gateway entry pointing
+to the new pod; no new dashboard screenshot was captured.
+
 ---
 
 #### Screenshot A6-2 — Application Health
 
 Open Spring Boot Admin. Take a screenshot showing the application services and their health status.
+
+**Status:** pending; admin-server is deployed, but no Spring Boot Admin browser
+capture is included.
 
 Add your screenshot here.
 
@@ -788,6 +1087,9 @@ Generate application traffic by browsing owners, pet details, or veterinarians. 
 
 Take a screenshot showing the query and its result.
 
+**Status:** pending. Prometheus is not deployed; the `prometheus.io/scrape`
+annotation on api-gateway (A4) does not mean metrics are being collected.
+
 Add your screenshot here.
 
 **What does this metric measure, and what does your result show?**
@@ -799,6 +1101,8 @@ Write your answer here.
 #### Screenshot A6-4 — Grafana Dashboard
 
 Open a Grafana dashboard displaying metrics from your cloud deployment. Take a screenshot showing panels with data.
+
+**Status:** pending; Grafana is not yet implemented.
 
 Add your screenshot here.
 
@@ -813,6 +1117,8 @@ Write your answer here.
 Perform an action in Spring Petclinic, such as searching for owners. Open Zipkin, find a trace from that activity, and open its details.
 
 Take a screenshot showing the trace and the services involved.
+
+**Status:** pending; no Zipkin server is deployed.
 
 Add your screenshot here.
 
