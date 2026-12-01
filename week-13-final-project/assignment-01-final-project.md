@@ -105,7 +105,7 @@ Record your individual platform repository and cloud deployment details.
 | Cloud platform | AWS |
 | Cloud region | eu-central-1 |
 | Cloud services used | Amazon S3, Amazon DynamoDB, Amazon VPC, Amazon EKS, Amazon EC2, Amazon ECR, AWS IAM, AWS STS, Amazon Route 53, AWS Certificate Manager, Elastic Load Balancing (ALB), Amazon CloudWatch, Amazon RDS for MySQL and AWS Secrets Manager |
-| Deployment tooling | Terraform for AWS infrastructure; Helm 3.22.1 with the generic chart `helm/petclinic-service` for the seven dev services; kubectl and platform scripts for shared Kubernetes resources. GitHub Actions and Argo CD are not yet implemented. |
+| Deployment tooling | Terraform for AWS infrastructure; Helm 3.22.1 with the generic chart `helm/petclinic-service` for the seven dev services; kubectl and platform scripts for shared Kubernetes resources. GitHub Actions builds, scans and pushes images (CI only, verified 1 December 2026). Argo CD is not yet implemented. |
 | Deployment date | 25–27 November 2026 (dev only; seven of eight services) |
 | Deployment status | Dev: seven of eight services deployed, all Helm-managed as verified on 27 November 2026; GenAI is pending its real OpenAI secret. Prod: render-only, not deployed. |
 | Application URL | https://petclinic-dev.godlonlabs.com.ng |
@@ -195,7 +195,7 @@ User traffic enters through the load balancer and reaches the API Gateway on EKS
 
 Terraform provisions the AWS infrastructure. GitHub Actions builds and pushes images to ECR, and Argo CD deploys the Helm-managed workloads to EKS. Spring Boot Admin, Prometheus, Grafana, and Zipkin provide health monitoring, metrics, dashboards, and traces. The diagram shows representative configuration, discovery, deployment, and monitoring connections.
 
-**Implementation status (27 November 2026):** the diagram and the two paragraphs above describe the proposed design. In dev, the seven deployed services are Helm releases applied manually with the Helm CLI. Argo CD, GitHub Actions, Prometheus, Grafana and Zipkin are not yet implemented.
+**Implementation status (1 December 2026):** the diagram and the two paragraphs above describe the proposed design. In dev, the seven deployed services are Helm releases applied manually with the Helm CLI. GitHub Actions CI now builds, scans and pushes images and records dev image tags in Git; it deploys nothing. Argo CD, Prometheus, Grafana and Zipkin are not yet implemented.
 
 Dev repositories use MUTABLE tags and prod configuration uses IMMUTABLE tags, following the project specification. Because the Udemy assignment assumes immutable repositories, I demonstrated overwrite rejection in a temporary immutable repository and deleted it afterward.
 
@@ -709,8 +709,8 @@ still shows acceptance pending for the other five releases.
 | `a975214` | feat(helm): support optional pod annotations |
 | `4f7c9bb` | docs(helm): record Gateway pod annotations upgrade |
 
-These commits had not been pushed to the GitHub platform repository when checked
-on 28 November 2026.
+These commits were not on GitHub when checked on 28 November 2026. They were pushed
+to my platform repository on 1 December 2026 and are now on its `main` branch.
 
 #### Section 10 — Optional pod annotations
 
@@ -812,13 +812,46 @@ its 53 `WARN` lines were not reviewed for this revision.
 from the eight-release requirement, which remains incomplete: seven releases are
 deployed and GenAI is pending.
 
+#### Section 11 — GitHub Actions CI (verified 1 December 2026)
+
+A push to the application repository's `main` runs `build-push.yml`: build and
+test each changed service, build a `linux/arm64` image, scan it with Trivy, push
+it to dev ECR, then send `repository_dispatch` to the platform repository, where
+`update-image-tags.yml` commits the new tags to `helm-values/dev.yaml`.
+
+| Check | Verified result |
+| --- | --- |
+| AWS authentication | GitHub Actions OIDC; the IAM role trusts only the application repository's `main` branch and can push only to the eight dev ECR repositories |
+| Application run | [46645429355](https://github.com/GodLoN/spring-petclinic-microservices/actions/runs/46645429355), attempt 2: success, commit `347f2d7` |
+| Images | All eight built for `linux/arm64` and pushed to dev ECR with tag `347f2d7` |
+| Trivy gate | Zero CRITICAL findings in all eight scans; HIGH findings do not block |
+| Dispatch | Sent automatically for all eight services |
+| Platform run | [46648380293](https://github.com/GodLoN/petclinic-platform/actions/runs/46648380293): success |
+| Dev image selection | Bot commit `7479428` replaced the eight `v1.0.0` digests in `helm-values/dev.yaml` with tag `347f2d7` |
+| CI documentation | Commit `9b9c88b` is published on the platform repository's `main` |
+
+Earlier attempts failed. The first run stopped on CRITICAL dependency findings
+and on Maven Central HTTP 429 responses. I upgraded Spring Boot from 4.0.1 to
+4.0.10 and Spring Cloud from 2025.1.0 to 2025.1.5, keeping the gate unchanged.
+In the next run, `admin-server` hit HTTP 429 again on attempt 1; re-running only
+the failed job succeeded.
+
+**No EKS deployment occurred.** The new dev tags are recorded in Git only. Seven
+services remain deployed as Helm releases and GenAI is still pending. Pipeline
+rollback is not tested.
+
 #### Screenshots A4-3 — Build and Application Deployment
 
 Add a screenshot of your successful image build-and-push workflow and a screenshot showing the application deployment succeeded. For the reference workflow, show GitHub Actions and ArgoCD applications marked `Synced` and `Healthy`. If you chose different tools, show equivalent results and explain the choice in your architecture decisions.
 
-Initial image preparation is complete: all eight application images were built locally using the platform helper and pushed to private ECR repositories as v1.0.0. The initial dev deployment was applied manually with kubectl; the Section 10 Helm changes were also run manually. GitHub Actions automation and Argo CD are not yet implemented, so there is no Argo CD `Synced` and `Healthy` view.
+Initial image preparation is complete: all eight application images were built locally using the platform helper and pushed to private ECR repositories as v1.0.0. The initial dev deployment was applied manually with kubectl; the Section 10 Helm changes were also run manually. GitHub Actions CI was added on 1 December 2026 (Section 11) and does not deploy. Argo CD is not yet implemented, so there is no Argo CD `Synced` and `Healthy` view.
 
 ![Screenshot A4-3](screenshots/s5-app-images-build-push.png)
+
+**Section 11 — GitHub Actions CI**
+
+![Application run 46645429355, attempt 2: all eight image jobs and the tag update request succeeded](screenshots/s11-ci-build-success.png)
+![Platform run 46648380293: update-tags succeeded and committed 7479428](screenshots/s11-platform-tag-update.png)
 
 **Section 9 — initial Kustomize deployment (historical, before Helm adoption)**
 
