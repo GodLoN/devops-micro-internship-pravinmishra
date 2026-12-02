@@ -105,9 +105,9 @@ Record your individual platform repository and cloud deployment details.
 | Cloud platform | AWS |
 | Cloud region | eu-central-1 |
 | Cloud services used | Amazon S3, Amazon DynamoDB, Amazon VPC, Amazon EKS, Amazon EC2, Amazon ECR, AWS IAM, AWS STS, Amazon Route 53, AWS Certificate Manager, Elastic Load Balancing (ALB), Amazon CloudWatch, Amazon RDS for MySQL and AWS Secrets Manager |
-| Deployment tooling | Terraform for AWS infrastructure; Helm 3.22.1 with the generic chart `helm/petclinic-service` for the seven dev services; kubectl and platform scripts for shared Kubernetes resources. GitHub Actions builds, scans and pushes images (CI only, verified 1 December 2026). Argo CD is not yet implemented. |
-| Deployment date | 25–27 November 2026 (dev only; seven of eight services) |
-| Deployment status | Dev: seven of eight services deployed, all Helm-managed as verified on 27 November 2026; GenAI is pending its real OpenAI secret. Prod: render-only, not deployed. |
+| Deployment tooling | Terraform for AWS infrastructure; Helm 3.22.1 with the generic chart `helm/petclinic-service` for the seven dev services; kubectl and platform scripts for shared Kubernetes resources. GitHub Actions builds, scans and pushes images (CI only, verified 1 December 2026). Argo CD v3.6.3 deploys the seven dev services from Git with auto-sync (Section 12). Prometheus, Alertmanager, Grafana, Loki, Fluent Bit and Zipkin run in-cluster in dev (Section 13). |
+| Deployment date | 25–27 November 2026 (dev only; seven of eight services); Argo CD 1–2 December 2026; observability 2 December 2026 |
+| Deployment status | Dev: seven of eight services deployed, all Helm-managed as verified on 27 November 2026; GenAI is pending its real OpenAI secret. Argo CD (auto-sync) and the observability stack are active in dev. Prod: render-only, not deployed. |
 | Application URL | https://petclinic-dev.godlonlabs.com.ng |
 
 **Service inventory (dev, as verified on 27 November 2026)**
@@ -195,7 +195,7 @@ User traffic enters through the load balancer and reaches the API Gateway on EKS
 
 Terraform provisions the AWS infrastructure. GitHub Actions builds and pushes images to ECR, and Argo CD deploys the Helm-managed workloads to EKS. Spring Boot Admin, Prometheus, Grafana, and Zipkin provide health monitoring, metrics, dashboards, and traces. The diagram shows representative configuration, discovery, deployment, and monitoring connections.
 
-**Implementation status (1 December 2026):** the diagram and the two paragraphs above describe the proposed design. In dev, the seven deployed services are Helm releases applied manually with the Helm CLI. GitHub Actions CI now builds, scans and pushes images and records dev image tags in Git; it deploys nothing. Argo CD, Prometheus, Grafana and Zipkin are not yet implemented.
+**Implementation status (1 December 2026, updated below):** the diagram and the two paragraphs above describe the proposed design. In dev, the seven deployed services are Helm releases applied manually with the Helm CLI. GitHub Actions CI now builds, scans and pushes images and records dev image tags in Git; it deploys nothing. **Update (2 December 2026):** Argo CD now deploys the seven dev services from Git (Section 12), and Prometheus, Alertmanager, Grafana, Loki, Fluent Bit and Zipkin run in dev (Section 13). GenAI and prod remain pending.
 
 Dev repositories use MUTABLE tags and prod configuration uses IMMUTABLE tags, following the project specification. Because the Udemy assignment assumes immutable repositories, I demonstrated overwrite rejection in a temporary immutable repository and deleted it afterward.
 
@@ -840,11 +840,76 @@ the failed job succeeded.
 services remain deployed as Helm releases and GenAI is still pending. Pipeline
 rollback is not tested.
 
+#### Section 12 — Argo CD GitOps (verified 1–2 December 2026)
+
+Argo CD v3.6.3 runs in namespace `argocd` and manages the seven dev services
+from the platform repository's `main` (chart `helm/petclinic-service` plus the
+service and dev values files). Dev uses auto-sync with prune and self-heal.
+Platform commits: `416982e` (install, applications, guide) and `adf8c94`
+(activation record).
+
+| Check | Verified result |
+| --- | --- |
+| Capacity | Dev node group desired size 3 to 4 through a saved Terraform plan that changed only the desired size |
+| Adoption of the running Helm workloads | Seven Applications `Synced` and `Healthy`. The diff before each sync showed only the tracking annotation and a removed render label; pods, Deployment specs and Service specs (including ClusterIP) were unchanged and nothing restarted |
+| Image release `347f2d7` | Rolled out one service at a time; each rollout was Ready with 0 restarts, and public checks passed (home page 200, 10 owners, 6 vets, 4 visits for pets 7 and 8) |
+| GitOps loop | A test annotation on admin-server (`3bdf0b7`) was live in about 4.5 minutes; its revert (`a9fa3fd`) was live in about 4 minutes. Both are under the 10-minute target, and most of the time is Argo's polling interval |
+
+![Argo CD: all seven dev Applications Healthy and Synced on target revision main](screenshots/s12-argocd-applications-healthy.png)
+
+**Pending in Section 12:** GenAI is not activated; the prod Applications exist as
+manifests but were never applied (no prod cluster); the Argo CD admin and
+developer passwords still need setting and `argocd-initial-admin-secret` needs
+deleting; and the Argo CD UI was only used through a localhost port-forward.
+
+#### Section 13 — Observability (verified 2 December 2026)
+
+Prometheus v3.16.0, Alertmanager v0.35.1, Grafana 13.3.2, Loki 3.7.11,
+Fluent Bit 5.2.1, kube-state-metrics v2.20.0 and Zipkin 3.6.1 (zipkin-slim) were
+added from `k8s/base/observability` through its dev overlay. All are ARM64
+images, and every Pod reached Ready. A fifth node was added first (dev node group
+size 4 to 5 through a saved plan that changed only `desired_size` and `max_size`).
+Prometheus, Loki and Grafana use three encrypted `gp3` volumes through the EBS CSI
+driver (10Gi, 10Gi and 5Gi). Platform commits: `a78539e` (stack and Helm tracing
+settings) and `c1689af` (histogram fix).
+
+| Check | Verified result |
+| --- | --- |
+| Metrics targets | 14 targets up: api-gateway, customers, visits and vets (`/actuator/prometheus`, 15s), five cAdvisor, kube-state-metrics, Prometheus, Alertmanager and Loki. Config Server (returns Config Server JSON at that path), Discovery Server and Admin Server (404) are not scraped. |
+| Histograms and latency | About 414 `http_server_requests_seconds_bucket` series per service; p95 latency is computed |
+| Alert rules | Five Prometheus rules and two Loki rules loaded and evaluating (`health: ok`), connected to Alertmanager |
+| Logs | Fluent Bit on every node sends logs to Loki with `namespace`, `pod`, `container` and `service` labels |
+| Traces | Zipkin holds real application traces: 60 of 60 `/api/` traces span api-gateway and a domain service (customers, visits or vets) with database spans |
+| Grafana | Data sources with UIDs `prometheus` and `loki`; Overview, Per-Service and JVM dashboards provisioned from files; the Overview and Explore captures below were taken in the browser |
+
+![Grafana Petclinic Overview: 4 targets up, 0 down, request rate, p95 latency and ERROR log rate per service](screenshots/s13-grafana-metrics.png)
+![Grafana Explore with the Loki data source: petclinic-dev container logs](screenshots/s13-loki-logs.png)
+
+**Incident and recovery.** My first push set the histogram environment variable
+as `MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILES_HISTOGRAM_HTTP_SERVER_REQUESTS`.
+Spring bound it to `percentiles.histogram`, a numeric property, so api-gateway,
+customers, visits and vets crash-looped on start for about 20 minutes (dev
+only). The new `ServiceDown` and `PodRestartLoop` alerts fired and Alertmanager
+reported sending emails. The correct variable for `percentiles-histogram` is
+`..._PERCENTILESHISTOGRAM_HTTP_SERVER_REQUESTS`; the fix `c1689af` was
+synced by Argo CD and all seven services recovered with no further restarts.
+
+**Pending in Section 13:**
+
+- Email delivery is **not verified**. A test alert was sent, and Alertmanager
+  reported no failed email notifications, but I have not confirmed receipt in the
+  recipient mailbox. Slack is optional and not configured.
+- No Prometheus UI or Zipkin UI screenshot is included yet; the Zipkin result above
+  comes from the Zipkin API, not from a screenshot.
+- GenAI (its workload is absent, so its scrape target is prepared but not loaded)
+  and the prod overlay (it builds but was never deployed) remain pending.
+- No load or failure test was run beyond the real incident above.
+
 #### Screenshots A4-3 — Build and Application Deployment
 
 Add a screenshot of your successful image build-and-push workflow and a screenshot showing the application deployment succeeded. For the reference workflow, show GitHub Actions and ArgoCD applications marked `Synced` and `Healthy`. If you chose different tools, show equivalent results and explain the choice in your architecture decisions.
 
-Initial image preparation is complete: all eight application images were built locally using the platform helper and pushed to private ECR repositories as v1.0.0. The initial dev deployment was applied manually with kubectl; the Section 10 Helm changes were also run manually. GitHub Actions CI was added on 1 December 2026 (Section 11) and does not deploy. Argo CD is not yet implemented, so there is no Argo CD `Synced` and `Healthy` view.
+Initial image preparation is complete: all eight application images were built locally using the platform helper and pushed to private ECR repositories as v1.0.0. The initial dev deployment was applied manually with kubectl; the Section 10 Helm changes were also run manually. GitHub Actions CI was added on 1 December 2026 (Section 11) and does not deploy. Argo CD was added on 1–2 December 2026 (Section 12); its `Synced` and `Healthy` view is below.
 
 ![Screenshot A4-3](screenshots/s5-app-images-build-push.png)
 
@@ -852,6 +917,10 @@ Initial image preparation is complete: all eight application images were built l
 
 ![Application run 46645429355, attempt 2: all eight image jobs and the tag update request succeeded](screenshots/s11-ci-build-success.png)
 ![Platform run 46648380293: update-tags succeeded and committed 7479428](screenshots/s11-platform-tag-update.png)
+
+**Section 12 — Argo CD**
+
+![Argo CD: all seven dev Applications Healthy and Synced](screenshots/s12-argocd-applications-healthy.png)
 
 **Section 9 — initial Kustomize deployment (historical, before Helm adoption)**
 
@@ -1120,14 +1189,14 @@ Generate application traffic by browsing owners, pet details, or veterinarians. 
 
 Take a screenshot showing the query and its result.
 
-**Status:** pending. Prometheus is not deployed; the `prometheus.io/scrape`
-annotation on api-gateway (A4) does not mean metrics are being collected.
+**Status:** metrics verified through the Prometheus API on 2 December 2026;
+the Prometheus UI screenshot is still pending (Section 13 lists the Grafana view
+of the same data).
 
-Add your screenshot here.
-
-**What does this metric measure, and what does your result show?**
-
-Write your answer here.
+The `http_server_requests_seconds` series count and time every HTTP request a
+service handles. After traffic through the gateway, about 414 histogram bucket
+series per service exist, and p95 latency is computed from them (api-gateway
+about 0.31 s, customers about 0.24 s). Fourteen targets were up.
 
 ---
 
@@ -1135,13 +1204,15 @@ Write your answer here.
 
 Open a Grafana dashboard displaying metrics from your cloud deployment. Take a screenshot showing panels with data.
 
-**Status:** pending; Grafana is not yet implemented.
-
-Add your screenshot here.
+![Grafana Petclinic Overview with data from the dev services](screenshots/s13-grafana-metrics.png)
 
 **Choose one panel and briefly explain what it shows about your application.**
 
-Write your answer here.
+"Targets up" shows 4 and "Targets down" shows 0: all four scraped services
+(api-gateway, customers, visits and vets) answered Prometheus on the last scrape.
+The request-rate and p95 panels show traffic only while I sent requests; the 5xx
+panel shows "No data" because no request returned a 5xx in that window. The
+ERROR log panel is fed by Loki.
 
 ---
 
@@ -1151,13 +1222,14 @@ Perform an action in Spring Petclinic, such as searching for owners. Open Zipkin
 
 Take a screenshot showing the trace and the services involved.
 
-**Status:** pending; no Zipkin server is deployed.
+**Status:** traces verified through the Zipkin API on 2 December 2026; the Zipkin
+UI screenshot is still pending.
 
-Add your screenshot here.
-
-**Which services appear in the trace, and what does it show about the request’s flow?**
-
-Write your answer here.
+Zipkin lists api-gateway, customers-service, vets-service and visits-service. In
+the 60 traces from `/api/...` requests, api-gateway's server and client spans are
+followed by the domain service's server span and its database connection,
+query and result-set spans, so a request through the gateway is visible as one
+trace across two services.
 
 ---
 
