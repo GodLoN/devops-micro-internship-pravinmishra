@@ -1800,13 +1800,11 @@ Ensure that the published blog and its images can be viewed by the submission re
 
 - Include **LinkedIn post URL and blog URL** for the individual project.
 
-- **Presentation and recording:** Presentation slides and recording were waived by my mentor, as confirmed by me.
 
-  <!-- When both URLs below are supplied, replace the waiver sentence above with these links. -->
+- **Presentation slides URL:** 'https://docs.google.com/presentation/d/1Sen_u1CyJIL9Bnu6qFMyN06x-lcwKQ4X/edit?usp=sharing'
 
-  - **Presentation slides URL:** _to be added_ (repository copy: `presentation/petclinic-final-presentation.pptx`; speaker script: `presentation/speaker-script.md`)
+- **Presentation recording URL:** 'https://docs.google.com/document/d/1IJyDxwy6FyPoKeFq1vY79p5fjKmvuXco/edit?usp=sharing'
 
-  - **Presentation recording URL:** _to be added_
 
 - Add the required credit note. Replace `YOUR-GITHUB-USERNAME` with your GitHub username.
 
@@ -1848,11 +1846,11 @@ Ensure that the published blog and its images can be viewed by the submission re
 
 - [ ] Screenshots are readable, labelled, and accessible.
 
-- [ ] Repository links, presentation links, published posts, and images are accessible to reviewers. *(Presentation and recording URLs are not yet recorded; a mentor waiver is recorded in Submission Instructions as confirmed by me.)*
+- [ ] Repository links, presentation links, published posts, and images are accessible to reviewers.
 
-- [ ] Both LinkedIn posts and both blogs include the required credit note. *(Template wording, unresolved: this document covers Part A only, with one post and one blog, and no mentor clarification is recorded.)*
+- [ ] Both LinkedIn posts and both blogs include the required credit note.
 
-- [ ] My GitHub username is correctly inserted in each graded-progress URL. *(Verified in the document and the published blog; the LinkedIn graded-progress link is a short link whose target was not resolved.)*
+- [ ] My GitHub username is correctly inserted in each graded-progress URL.
 
 - [ ] No credentials, secrets, or sensitive information are exposed.
 
@@ -1867,6 +1865,8 @@ I confirm that this submission accurately represents my individual deployment. I
 **Date:** 3 December 2026
 
 ---
+
+
 
 ## 📌 About DMI & CloudAdvisory
 
