@@ -43,13 +43,13 @@ This is not a course. It is an internship-style program — real deployments, re
 
 | Week | Award | Post |
 |------|-------|------|
-| <!-- e.g. Week 03 --> | <!-- 🏆 Champion of the Week --> | <!-- [LinkedIn Post](#) --> |
+| Week 12 | 🏆 Champion of the Week | [LinkedIn Post](https://www.linkedin.com/feed/update/urn:li:activity:7522934299420053504) |
 
 ### Leaderboard
 
 <!-- Add your cohort leaderboard rank here as you progress -->
 
-> 🥇 Cohort 3 Rank: **#06** <!-- Update this each week -->
+> 🥇 Cohort 3 Rank: **#01** <!-- Update this each week -->
 
 ---
 
@@ -106,8 +106,8 @@ Week 11 → Docker
 Week 12 → Kubernetes
 [![Week 12 – K8s](./badges/week-12.svg)](./week-12-kubernetes/)
 
-<!-- Week 13 → Final Project / Capstone -->
-<!-- [![Week 13 – Capstone](./badges/week-13.svg)](./week-13-final-project/) -->
+Week 13 → Final Project / Capstone
+[![Week 13 – Capstone](./badges/week-13.svg)](./week-13-final-project/)
 
 *Complete a week → uncomment the badge → watch your stack grow.*
 
@@ -143,7 +143,7 @@ Week 12 → Kubernetes
 | 10 | Azure DevOps (CI/CD) | ✅ Completed | ✅ Solved | https://www.linkedin.com/posts/godwin-obi-008a12177_devops-azuredevops-cicd-activity-7506261069007306752-deDX?utm_source=share&utm_medium=member_desktop&rcm=ACoAACn5hogBVyHnSR92cyBf5EzFBZEMSepEVPM | https://dev.to/godwin_obi_d9a0862662062c/building-an-automated-devops-deployment-workflow-for-epicbook-using-terraform-ansible-and-azure-idm |
 | 11 | Docker | ✅ Completed | ✅ Solved | https://www.linkedin.com/posts/godwin-obi-008a12177_devops-aws-docker-share-7511666341138001922-FyNd/?utm_source=share&utm_medium=member_desktop&rcm=ACoAACn5hogBVyHnSR92cyBf5EzFBZEMSepEVPM | https://dev.to/godwin_obi_3258c746ef5735/my-docker-journey-from-containers-to-security-2835 |
 | 12 | Kubernetes | ✅ Completed | ✅ Solved | https://www.linkedin.com/posts/godwin-obi-008a12177_devops-kubernetes-aiops-share-7516960226462490624-0D1e/?utm_source=share&utm_medium=member_desktop&rcm=ACoAACn5hogBVyHnSR92cyBf5EzFBZEMSepEVPM | https://dev.to/godwin_obi_3258c746ef5735/week-12-of-my-devops-journey-ai-assisted-kubernetes-incident-triage-4f3e |
-| 13 | Final Project | ⬜ Not Started | ⏳ Pending | — | — |
+| 13 | Final Project | ✅ Completed | ✅ Solved | https://www.linkedin.com/posts/godwin-obi-008a12177_i-built-an-aws-kubernetes-platform-for-spring-ugcPost-7534216985941942272--cad/?utm_source=share&utm_medium=member_desktop&rcm=ACoAACn5hogBVyHnSR92cyBf5EzFBZEMSepEVPM | https://dev.to/godwin_obi_3258c746ef5735/building-a-spring-petclinic-platform-on-aws-eks-with-terraform-gitops-and-claude-code-514c |
 
 **Status:** ⬜ Not Started &nbsp;|&nbsp; 🔄 In Progress &nbsp;|&nbsp; ✅ Completed<br>
 **Assignment:** ⏳ Pending &nbsp;|&nbsp; ✅ Solved
