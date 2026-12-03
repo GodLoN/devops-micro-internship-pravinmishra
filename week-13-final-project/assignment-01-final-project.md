@@ -107,20 +107,20 @@ Record your individual platform repository and cloud deployment details.
 | Cloud services used | Amazon S3, Amazon DynamoDB, Amazon VPC, Amazon EKS, Amazon EC2, Amazon ECR, AWS IAM, AWS STS, Amazon Route 53, AWS Certificate Manager, Elastic Load Balancing (ALB), Amazon CloudWatch, Amazon RDS for MySQL, AWS Secrets Manager, Amazon EBS (gp3 volumes for monitoring), Amazon SQS and Amazon EventBridge (Karpenter interruption queue) and AWS Budgets |
 | Deployment tooling | Terraform for AWS infrastructure; Helm 3.22.1 with the generic chart `helm/petclinic-service` for the seven dev services; kubectl and platform scripts for shared Kubernetes resources. GitHub Actions builds, scans and pushes images (CI only, verified 1 December 2026). Argo CD v3.6.3 deploys the seven dev services from Git with auto-sync (Section 12). Prometheus, Alertmanager, Grafana, Loki, Fluent Bit and Zipkin run in-cluster in dev (Section 13). Metrics Server and Karpenter are installed in dev and were exercised only with isolated test workloads (Section 14). |
 | Deployment date | 25–27 November 2026 (dev only; seven of eight services); Argo CD 1–2 December 2026; observability, scaling tests and the HIGH-001 fix 2 December 2026 |
-| Deployment status | Dev: seven of eight services deployed, all Helm-managed as verified on 27 November 2026; GenAI is pending its real OpenAI secret. Argo CD (auto-sync) and the observability stack are active in dev. Prod: prepared and reviewed (Section 16), not deployed. Security re-audit: Critical 0, High 0, Medium 6, Low 16 (Section 15). |
+| Deployment status | Dev: seven of eight services deployed; GenAI is pending its real OpenAI secret. The services are currently managed by Argo CD using the Helm chart's templates (auto-sync, Section 12); the Helm release revisions in this document are historical Section 10 evidence from 27 November 2026. The observability stack is active in dev. The recorded managed-node baseline is five `t4g.small` nodes until cleanup. Prod: prepared and reviewed (Section 16), not deployed. Security re-audit: Critical 0, High 0, Medium 6, Low 16 (Section 15). |
 | Application URL | https://petclinic-dev.godlonlabs.com.ng |
 
-**Service inventory (dev, as verified on 27 November 2026)**
+**Service inventory (dev).** The release revisions are historical Section 10 evidence from 27 November 2026; current management is Argo CD using the Helm chart (Section 12).
 
-| Service | Port | Section 9 deployment | Current management | Release revision |
+| Service | Port | Section 9 deployment | Current management | Helm release revision (Section 10, historical) |
 | --- | --- | --- | --- | --- |
-| config-server | 8888 | Kustomize | Helm release | 1 |
-| discovery-server | 8761 | Kustomize | Helm release | 1 |
-| api-gateway | 8080 | Kustomize | Helm release | 2 |
-| customers-service | 8081 | Kustomize | Helm release | 1 |
-| visits-service | 8082 | Kustomize | Helm release | 1 |
-| vets-service | 8083 | Kustomize | Helm release | 1 |
-| admin-server | 9090 | Kustomize | Helm release | 1 |
+| config-server | 8888 | Kustomize | Argo CD (Helm chart) | 1 |
+| discovery-server | 8761 | Kustomize | Argo CD (Helm chart) | 1 |
+| api-gateway | 8080 | Kustomize | Argo CD (Helm chart) | 2 |
+| customers-service | 8081 | Kustomize | Argo CD (Helm chart) | 1 |
+| visits-service | 8082 | Kustomize | Argo CD (Helm chart) | 1 |
+| vets-service | 8083 | Kustomize | Argo CD (Helm chart) | 1 |
+| admin-server | 9090 | Kustomize | Argo CD (Helm chart) | 1 |
 | genai-service | 8084 | Not deployed | Not deployed; pending its OpenAI secret | None |
 
 ---
@@ -139,12 +139,14 @@ Add your architecture diagram showing the cloud resources, Kubernetes cluster, a
 
 **Status:** the diagrams below show the architecture **as implemented in dev** (verified through 2 December 2026). The original proposal was the course reference architecture; the changes from it are listed under Architecture Decisions and Changes. Prod is configured but not deployed, and GenAI is not deployed.
 
-**Diagram 1: runtime, request path, secrets and monitoring.** Solid arrows are request or data flow; dotted arrows are configuration, registration, scraping or credentials. Requests reach the backend services through the API Gateway, not through Eureka: Eureka is only a registry that services and the gateway consult.
+**Diagram 1: runtime, request path, secrets and monitoring.** Solid arrows are request or data flow; dotted arrows are DNS lookups, configuration, registration, scraping or credentials. Route 53 only answers DNS queries; it does not carry or proxy requests, which go from the browser directly to the ALB. Requests reach the backend services through the API Gateway, not through Eureka: Eureka is only a registry that services and the gateway consult.
 
 ```mermaid
 flowchart LR
-    user(["User browser"]) -->|HTTPS| r53["Route 53 alias + ACM certificate"]
-    r53 --> alb["Application Load Balancer<br/>TLS 1.2/1.3, created by the<br/>AWS Load Balancer Controller"]
+    user(["User browser"]) -.->|"1. DNS lookup of the hostname"| r53["Route 53 alias record<br/>(DNS only)"]
+    r53 -.->|"2. answers with the ALB address"| user
+    user -->|"3. HTTPS requests"| alb["Application Load Balancer<br/>TLS 1.2/1.3, created by the<br/>AWS Load Balancer Controller"]
+    acm["ACM certificate"] -.->|"attached to the HTTPS listener"| alb
 
     subgraph AWS["AWS eu-central-1: one VPC, two public subnets, security groups as the perimeter"]
         alb
@@ -203,7 +205,7 @@ flowchart LR
     ecr -.->|"image pull"| eks
 ```
 
-User traffic enters through the ALB (HTTP redirects to HTTPS) and reaches the API Gateway on EKS. The gateway forwards to Customers, Visits and Vets; those three connect to RDS MySQL over verified TLS. Config Server supplies centralised settings and Eureka lets the services find each other; neither carries user requests. External Secrets Operator copies the database credentials from Secrets Manager into a Kubernetes Secret using an IRSA role. The GenAI service and its route are not deployed (the route returns 503).
+Route 53 resolves the hostname to the ALB's address (DNS resolution only; it does not proxy requests). User traffic then enters through the ALB (HTTP redirects to HTTPS) and reaches the API Gateway on EKS. The gateway forwards to Customers, Visits and Vets; those three connect to RDS MySQL over verified TLS. Config Server supplies centralised settings and Eureka lets the services find each other; neither carries user requests. External Secrets Operator copies the database credentials from Secrets Manager into a Kubernetes Secret using an IRSA role. The GenAI service and its route are not deployed (the route returns 503).
 
 Terraform provisions the AWS infrastructure. GitHub Actions builds and scans images and pushes them to ECR, then commits the new tag to the platform repository; Argo CD deploys the Helm-managed workloads. Prometheus, Alertmanager, Grafana, Loki, Fluent Bit and Zipkin run in the cluster. Karpenter and Metrics Server are installed, but autoscaling of the application services is not enabled; five managed nodes remain the baseline. Prod is not part of the running system.
 
@@ -252,7 +254,7 @@ I manually initialized the existing application SQL through an EKS debug
 pod, in Customers, Vets, then Visits order. All seven tables and expected
 seed-data counts were verified. After the Section 9 deployment, application
 read requests returned data from RDS through Connector/J with
-`sslMode=VERIFY_IDENTITY`. Write requests have not been tested.
+`sslMode=VERIFY_IDENTITY`. Write requests were not tested at that stage; the HIGH-001 probes of 2 December were non-mutating malformed POSTs (Section 15), and the first real write, a demonstration visit, was created on 3 December 2026 (A5-4).
 
 ### Secret delivery with External Secrets Operator
 
@@ -291,17 +293,25 @@ mitigates anonymous public writes but is not authentication. Reads, including
 | Field | Your response |
 | --- | --- |
 | Decision name | Kustomize deployment of seven services on three nodes (Section 9) |
-| Decision status | Used for the initial dev deployment; replaced by Helm releases for the seven services in Section 10 |
+| Decision status | Used for the initial dev deployment (Section 9); ownership then moved to Helm releases (Section 10) and, from Section 12, to Argo CD applying the Helm chart from Git |
 | Context | The services need ordered startup, database TLS and enough node capacity. |
 | Decision | Render Kustomize manifests and apply them with kubectl. Scale dev to three nodes. Pin the Spring configuration repository commit in Config Server. |
-| Consequences | Seven services were deployed to dev from these manifests. The three-node size and pinned configuration commit still apply. The old rendered Kustomize directory must not be bulk applied or deleted against the Helm-managed workloads. |
+| Consequences | Seven services were deployed to dev from these manifests. The pinned configuration commit still applies. The three-node size was historical: dev was later increased to four nodes (Section 12) and five (Section 13); five managed nodes are the current recorded baseline. The old rendered Kustomize directory must not be bulk applied or deleted against the Helm-managed workloads. |
+
+**Ownership of the seven dev services over time**
+
+| Period | Applied by | Owner of the live objects |
+| --- | --- | --- |
+| 25–27 Nov 2026 (Section 9) | `kubectl apply` of Kustomize-rendered manifests | Kustomize manifests |
+| 26–27 Nov 2026 (Section 10) | Manual `helm upgrade --install --take-ownership`, one service at a time | Helm releases (their revision numbers are historical evidence) |
+| 1–2 Dec 2026 (Section 12) | Argo CD, from the platform repository's `main` | Argo CD Applications that render the same chart and values; dev uses auto-sync with prune and self-heal |
 
 ### Helm packaging
 
 | Field | Your response |
 | --- | --- |
 | Decision name | One generic Helm chart with one release per service |
-| Decision status | Accepted; seven dev releases deployed. Prod is render-only |
+| Decision status | Accepted; seven dev releases deployed in Section 10 (since Section 12, Argo CD renders the same chart). Prod is render-only |
 | Context | The services use the same kinds of Kubernetes objects but differ in ports, configuration, dependencies and database settings. |
 | Decision | Use `helm/petclinic-service` for every service, with the release name equal to the service name. Values apply in order: chart `values.yaml`, `helm-values/{service}.yaml`, `helm-values/{env}.yaml`, then the image registry (and the database host for database services) at run time. |
 | Consequences | Each release owns its Deployment, Service, ServiceAccount and ConfigMap `{service}-config`, plus an HPA and PodDisruptionBudget when enabled. The shared namespace, Ingress, RDS CA ConfigMap and External Secrets Operator (ESO) resources were not adopted. The registry and database host are not committed, so each install or upgrade supplies all value layers without `--reuse-values`. |
@@ -366,7 +376,9 @@ Below the screenshot, identify the folders containing:
 
 - Project documentation.
 
-**Status:** the screenshot of the repository folder structure is pending (to be captured from GitHub or VS Code). The folders are:
+![Platform repository folder structure in the VS Code Explorer](screenshots/a2-platform-repository.png)
+
+The VS Code Explorer (local clone of `petclinic-platform`) shows the top-level folders `.claude`, `.github`, `docs`, `helm`, `helm-values`, `k8s`, `scripts` and `terraform`, and the files `.gitignore`, `.mcp.json`, `CLAUDE.md` and `README.md`. The folders are collapsed in the capture, so the contents listed below come from the repository, not from the screenshot:
 
 | Need | Folder or file in `petclinic-platform` |
 | --- | --- |
@@ -390,7 +402,7 @@ Choose **one task** you completed using Claude Code—for example, configuring T
 
 **What was the task, and how did Claude Code help?**
 
-I used Claude Code to implement `PETPLAT-1` through `PETPLAT-5`. It read the local backlog and technical spec, scaffolded the Terraform environments and modules, and wrote the S3 and DynamoDB bootstrap script and backend configuration.
+I used Claude Code to implement the remote Terraform backend and initial platform structure for PETPLAT-1 through PETPLAT-5. It read the backlog and technical specification, scaffolded the environment and module directories, and generated the S3/DynamoDB bootstrap script and backend configuration.
 
 ### Evidence
 
@@ -412,11 +424,11 @@ Add a screenshot showing how you verified the result—for example, successful T
 
 **What did you check before accepting Claude Code’s work? Mention any recommendation you corrected or rejected, if applicable.**
 
-I reviewed the bootstrap script and both backend files. I checked that the bucket uses versioning, AES256 encryption, and public-access blocks, and that DynamoDB uses `LockID` as a String partition key. I also checked that dev and prod use distinct state keys in the shared bucket.
+I reviewed the bootstrap script and the dev/prod backend configuration. I checked S3 versioning, AES256 encryption, public-access blocking, DynamoDB’s String partition key named LockID, and separate state keys for dev and prod. I also checked the generated changes against the task scope before running them.
 
 **How did you confirm that the result worked?**
 
-I ran the bootstrap in `eu-central-1`, then successfully ran S3-backed `terraform init` and `terraform validate` in both environments. The S3 console showed versioning enabled, and DynamoDB showed the lock table was active. Before the VPC deployment, dev `terraform state list` returned `No state file was found!`, consistent with the empty bucket listing at that point.
+I ran the bootstrap in eu-central-1 and successfully initialised the S3 backend in both Terraform environments. Terraform validation passed, and I checked the bucket versioning and active DynamoDB lock table. The A3 screenshots show the Claude Code task and successful backend initialisation.
 
 ### Claude Code Features Used
 
@@ -424,10 +436,9 @@ Which features supported your chosen task: `CLAUDE.md`, skills, subagents, MCP c
 
 Name the features used and briefly explain how they helped. You do not need to attach their configuration files.
 
-Claude Code used the repository’s `CLAUDE.md` instructions and local project files to follow the ticket scope and Terraform conventions.
+For this task, CLAUDE.md and the local backlog/specification supplied project context and conventions. Across the wider project, Claude Code generated and reviewed platform changes, repository hooks intervened during command execution, and the security-auditor subagent produced the Section 15 audit and re-audit.
 
-The repository also configures these Claude Code features (in `.claude/` and `.mcp.json`): path-specific rules for Terraform, Kubernetes, Helm, pipelines and documentation; hooks that block `terraform destroy`, `rm -rf` on infrastructure folders, committing secret files and `destroy` through MCP, and that warn when `terraform apply` is run without a saved plan; six review subagents (Terraform, Kubernetes, pipeline, security, cost and documentation); project skills; and MCP servers for Terraform, AWS documentation, pricing, library documentation and Jira. As of 3 December 2026, 26 of the platform repository's 31 commits carry a Claude Code co-author trailer. Infrastructure changes were applied only from saved plans that I reviewed first.
-<!-- DRAFT: confirm which of these features you actually used; the list above states what is configured. -->
+The repository also contains path-specific rules, skills and MCP configurations. I distinguish configured features from demonstrated use and do not claim that every configured integration was exercised. I reviewed saved Terraform plans and checked deployment results; the histogram incident in A7 demonstrates why generated configuration still needs runtime verification.
 
 **Use evidence from your individual project for this section.**
 
@@ -533,7 +544,7 @@ docker image inspect "$IMAGE" \
 
 Briefly explain how you created the cloud infrastructure. Include the commands you ran or the provisioning pipeline link.
 
-I provisioned the shared Terraform backend in eu-central-1 and initialized both environment roots. I reviewed and applied the saved dev VPC plan, which added 22 resources, and verified the network in AWS. I then reviewed and applied the dev EKS plan, which added 18 resources. The petclinic-dev cluster runs Kubernetes 1.37 with two Ready t4g.small ARM64 workers using Amazon Linux 2023. All four managed add-ons are Active. I verified node capacity, the IAM OIDC provider, and the worker-role policy attachments.
+I provisioned the shared Terraform backend in eu-central-1 and initialized both environment roots. I reviewed and applied the saved dev VPC plan, which added 22 resources, and verified the network in AWS. I then reviewed and applied the dev EKS plan, which added 18 resources. At provisioning, the petclinic-dev cluster ran Kubernetes 1.37 with two Ready t4g.small ARM64 workers using Amazon Linux 2023; the node group was later scaled to three (Section 9), four (Section 12) and five (Section 13), and five is the current recorded baseline. All four managed add-ons are Active. I verified node capacity, the IAM OIDC provider, and the worker-role policy attachments.
 
 I then reviewed and applied ecr-dev.plan, which added 16 resources:
 eight private ECR repositories and eight lifecycle policies, with zero
@@ -597,7 +608,8 @@ with zero changes and zero destroys. I verified public delegation of
 godlonlabs.com.ng to the Route 53 nameservers, ACM certificate status ISSUED
 and the Route 53 alias to the ALB.
 
-The ALB has two listeners and three rules: the HTTP redirect, HTTPS host and
+Historical description, before HIGH-001 (Section 15) added the write-restriction
+rules: the ALB had two listeners and three rules: the HTTP redirect, HTTPS host and
 path forwarding to the API Gateway, and the HTTPS default 404. The applied TLS
 policy is ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09. TLS 1.2 and 1.3 were
 accepted and 1.0 and 1.1 rejected. Post-quantum negotiation was not tested.
@@ -678,8 +690,9 @@ Pre-hardening evidence, captured before the TLS policy update:
 
 Briefly explain how you deployed Spring Petclinic to Kubernetes. Include the commands you ran or the deployment pipeline link.
 
-The seven deployed dev services were first deployed with Kustomize (Section 9)
-and are now Helm releases (Section 10). GenAI is not deployed because its OpenAI
+The seven dev services were initially deployed with Kustomize (Section 9),
+adopted as Helm releases (Section 10), and subsequently managed by Argo CD
+using the Helm chart (Section 12). GenAI is not deployed because its OpenAI
 secret has no value. Prod is render-only.
 
 #### Section 9 — Initial Kustomize deployment (historical)
@@ -795,10 +808,9 @@ podAnnotations:
   them triggers a rollout.
 - Full feature validation (`./scripts/validate-helm.sh`) passed 161 checks with
   0 failures.
-- Prometheus is not deployed. This shows annotation support, not successful
-  scraping.
+- Historical Section 10 statement (27–28 November): Prometheus was not deployed at that time; it was deployed in Section 13 (2 December). This showed annotation support, not successful scraping.
 
-#### Section 10 — API Gateway upgrade to revision 2
+#### Section 10 — API Gateway upgrade to revision 2 (historical, 27 November 2026)
 
 ```bash
 helm upgrade api-gateway helm/petclinic-service -n petclinic-dev \
@@ -819,7 +831,7 @@ commit `a975214`.
 
 **Release state:** the revision 2 checks on 27 November recorded seven deployed
 releases: api-gateway at revision 2, with revision 1 superseded, and the other
-six unchanged at revision 1.
+six unchanged at revision 1. This is historical Section 10 evidence: since 1–2 December the services are managed by Argo CD using the Helm chart (Section 12), so these revision numbers are not the current management record.
 
 | Check (27 November, UTC) | Result |
 | --- | --- |
@@ -876,13 +888,11 @@ it to dev ECR, then send `repository_dispatch` to the platform repository, where
 
 Earlier attempts failed. The first run stopped on CRITICAL dependency findings
 and on Maven Central HTTP 429 responses. I upgraded Spring Boot from 4.0.1 to
-4.0.10 and Spring Cloud from 2025.1.0 to 2025.1.5, keeping the gate unchanged.
+4.0.10 and Spring Cloud from 2025.1.0 to 2025.1.5, keeping the gate unchanged. These are dependency-version changes to `pom.xml` in the application fork (commit `347f2d7`), not changes to application business logic.
 In the next run, `admin-server` hit HTTP 429 again on attempt 1; re-running only
 the failed job succeeded.
 
-**No EKS deployment occurred.** The new dev tags are recorded in Git only. Seven
-services remain deployed as Helm releases and GenAI is still pending. Pipeline
-rollback is not tested.
+**Historical Section 11 statement (1 December 2026):** no EKS deployment had occurred at that point, and the new dev tags were recorded in Git only. Section 12 subsequently deployed image `347f2d7` through Argo CD (see below). GenAI is still pending. Pipeline rollback is not tested.
 
 #### Section 12 — Argo CD GitOps (verified 1–2 December 2026)
 
@@ -902,9 +912,17 @@ Platform commits: `416982e` (install, applications, guide) and `adf8c94`
 ![Argo CD: all seven dev Applications Healthy and Synced on target revision main](screenshots/s12-argocd-applications-healthy.png)
 
 **Pending in Section 12:** GenAI is not activated; the prod Applications exist as
-manifests but were never applied (no prod cluster); the Argo CD admin and
-developer passwords still need setting and `argocd-initial-admin-secret` needs
-deleting; and the Argo CD UI was only used through a localhost port-forward.
+manifests but were never applied (no prod cluster); and the Argo CD UI was only
+used through a localhost port-forward.
+
+**Argo CD initial admin secret (reconciled).** The Section 12 record (1–2 December)
+listed setting the admin and developer passwords and deleting
+`argocd-initial-admin-secret` as still open. The Section 15 baseline audit
+(2 December, LOW-016) then found that Secret already absent, with the Argo CD
+server not publicly exposed (ClusterIP). The records do not show when or how the
+Secret was removed, and the audit left "confirm the admin password was changed"
+as an open action. No password change is inferred: the password status is
+unconfirmed, and the audit reported the built-in `admin` account as enabled.
 
 #### Section 13 — Observability (verified 2 December 2026)
 
@@ -943,8 +961,7 @@ synced by Argo CD and all seven services recovered with no further restarts.
 - Email delivery is **not verified**. A test alert was sent, and Alertmanager
   reported no failed email notifications, but I have not confirmed receipt in the
   recipient mailbox. Slack is optional and not configured.
-- No Prometheus UI or Zipkin UI screenshot is included yet; the Zipkin result above
-  comes from the Zipkin API, not from a screenshot.
+- Prometheus UI, Zipkin UI and Spring Boot Admin screenshots were captured on 3 December 2026 and are in A6. The 60-trace Zipkin result above comes from the Zipkin API, not from a screenshot.
 - GenAI (its workload is absent, so its scrape target is prepared but not loaded)
   and the prod overlay (it builds but was never deployed) remain pending.
 - No load or failure test was run beyond the real incident above.
@@ -991,7 +1008,7 @@ Platform commits: `2a62af5` (baseline audit), `5e7ed95` (HIGH-001 fix) and
 - **HIGH-001:** anyone on the internet could write data through the public API.
   Fix: ALB rules that allow one source /32 and return 403 for POST, PUT, PATCH and
   DELETE on `/api*`. Live test: from a pod outside the allowlist, writes returned
-  403 and reads 200; from the allowed workstation a malformed POST reached the
+  403 and reads 200; from the allowed workstation a malformed, non-mutating POST reached the
   application (400). Encoded and normalised path variants were tried and no bypass
   was reproduced (this covers the variants tested, not every encoding).
 - **This is a network restriction, not authentication.** Anyone behind the allowed
@@ -1124,14 +1141,24 @@ Replace `<application-namespace>` with your application’s namespace.
 
 Add a screenshot showing the application pods in the `Running` state, with all containers ready in the `READY` column. Explain any pods that are not running or ready.
 
-![Seven services Running and Ready in petclinic-dev](screenshots/s9-seven-services-running.png)
+**Current observation (3 December 2026; the capture itself carries no timestamp):**
 
-This is a Section 9 capture; the Helm adoptions have since replaced these pods.
+![Seven services Running and Ready in petclinic-dev, observed 3 December 2026](screenshots/a4-current-application-pods.png)
+
+`kubectl get pods -n petclinic-dev` shows all seven pods `1/1 Running` with 0
+restarts: admin-server (29h), api-gateway (17h), config-server (34h),
+customers-service (17h), discovery-server (33h), vets-service (17h) and
+visits-service (17h). The capture does not show image tags; Section 12 deployed
+image `347f2d7`. All seven deployed services are Ready. The eighth service,
+GenAI, is intentionally undeployed pending its OpenAI credential.
+
+**Historical Section 9 capture (before the Helm adoptions; these pods were later replaced):**
+
+![Seven services Running and Ready in petclinic-dev, Section 9](screenshots/s9-seven-services-running.png)
+
 All seven deployed pods were 1/1 Running with zero restarts at that time. In the
 revision 2 checks on 27 November, the new API Gateway pod was Ready with zero
-restarts and the other six pods were unchanged and Ready; no newer
-`kubectl get pods` screenshot is included. GenAI has no pod because its OpenAI
-secret has no value.
+restarts and the other six pods were unchanged and Ready.
 
 ### Startup Dependencies
 
@@ -1140,8 +1167,10 @@ Briefly explain:
 1. How the application services receive their configuration.
 Config Server serves the pinned commit of the Spring configuration repository.
 Environment settings come from ConfigMaps: Kustomize-generated in Section 9,
-and now one `{service}-config` ConfigMap per Helm release. A `checksum/config`
-pod annotation makes a Helm upgrade that changes this data roll the pod.
+then one `{service}-config` ConfigMap per Helm release (Section 10). Under the
+current Argo CD management, each service's ConfigMap is rendered from the Helm
+chart and values in Git. A `checksum/config` pod annotation means that a
+change to this data, once Argo CD syncs it, rolls the pod.
 Database services read credentials from petclinic-db-credentials through
 secretKeyRef.
 
@@ -1199,11 +1228,13 @@ Pre-hardening evidence, captured before the TLS policy update:
 
 Navigate to **Find Owners** and search without entering a name. Add a screenshot showing the returned owners list.
 
-Partially verified: the public HTTPS owners read returned 200, including after
-API Gateway revision 2 with unchanged content. A screenshot of the owners list in
-the browser is pending.
+Browser checks A5-2 to A5-5 were made on 3 December 2026, the date of the demonstration visit. **Find Owners** with an empty last-name field returned the owners list at `https://petclinic-dev.godlonlabs.com.ng/owners` (the URL is visible). Ten owners are visible, from George Franklin to Carlos Estaban; the Pets column is partly covered by the chat widget.
 
-![Public API read summary](screenshots/s7-alb-tls-policy-verification.png)
+![Owners list from the public HTTPS deployment](screenshots/a5-owners-list.png)
+
+Earlier non-browser evidence (HTTP reads): the public HTTPS owners read returned 200, including after API Gateway revision 2 with unchanged content.
+
+![Earlier public API read summary](screenshots/s7-alb-tls-policy-verification.png)
 
 ---
 
@@ -1211,10 +1242,10 @@ the browser is pending.
 
 Open an owner’s details. Add a screenshot showing their pets and visit history.
 
-**Status:** pending; the pet details and visit history page has not been verified
-in the browser.
+Owner details for George Franklin (`/owners/details/1`) show the owner's information and his pet Leo (cat, born 2000 Sep 07). The first capture is from before the test visit: the Visit Date table has its header and no visit rows, and its right side is partly covered by the chat widget. The second capture is the same page after the visit in A5-4 was added, with the visit listed in Leo's history.
 
-Add your screenshot here.
+![Owner details and pet Leo before the test visit](screenshots/a5-pet-visit-history.png)
+![Owner details and Leo's visit history after the visit was added](screenshots/a5-new-visit.png)
 
 ---
 
@@ -1222,9 +1253,11 @@ Add your screenshot here.
 
 Add a visit for a pet using demonstration data. Submit it, then capture a screenshot showing the new visit in the pet’s visit history.
 
-**Status:** pending; no write request has been tested.
+**Demonstration visit (3 December 2026):** a visit was added for the pet Leo (owner George Franklin) with the visit date 2026 Dec 03 and the description "DMI final-project verification — Godwin Obi". After submission, the pet's visit history listed it.
 
-Add your screenshot here.
+![New visit shown in Leo's visit history](screenshots/a5-new-visit.png)
+
+This is the first successful write through the public deployment. It is distinct from the earlier non-mutating malformed POST probes in Section 15 (HIGH-001), which reached the application and returned 400 without creating data. The write succeeded, which is consistent with the HIGH-001 rule that allows writes only from my configured source address; the source address of this request was not separately recorded. No deletion of this demonstration visit is recorded.
 
 ---
 
@@ -1232,29 +1265,17 @@ Add your screenshot here.
 
 Open the **Veterinarians** page. Add a screenshot showing the veterinarians and their specialties.
 
-Partially verified: the public HTTPS vets read returned 200 (see the Section 7
-summary under A5-2), including after API Gateway revision 2 with unchanged
-content. A screenshot of the Veterinarians page is pending.
+The Veterinarians page at `https://petclinic-dev.godlonlabs.com.ng/vets` lists six veterinarians with their specialties: James Carter (none), Helen Leary (radiology), Linda Douglas (dentistry, surgery), Rafael Ortega (surgery), Henry Stevens (radiology) and Sharon Jenkins (none).
+
+![Veterinarians and their specialties](screenshots/a5-veterinarians.png)
+
+Earlier non-browser evidence: the public HTTPS vets read returned 200 (see the Section 7 summary under A5-2), including after API Gateway revision 2 with unchanged content.
 
 ### Functional Test Summary
 
 Briefly state whether all five checks passed. If any check failed, describe the issue and its current status.
 
-Not all five checks are complete. The homepage check passed over public HTTPS.
-Owners and vets reads returned 200, but their browser screenshots are pending.
-Pet details with visit history and adding a visit have not been verified.
-
-**Current verification (27 November 2026, after API Gateway revision 2,
-20:06:36–20:07:01 UTC):** three consecutive rounds of public reads (homepage,
-owners, one owner, pet types, vets, visits, the owner aggregate and
-`/actuator/health`) returned 200 with unchanged content. The GenAI route returned
-503, as before. These were HTTP reads, not browser checks.
-
-**Remaining limitations:** no write request has been tested. Helm rollback passed
-only in the Admin Server rehearsal and is untested on the dev releases.
-Failed-adoption recovery and return to Kustomize are untested. Several Helm
-changes interrupted public routes (see A4). Monitoring checks A6-2 to A6-5, GenAI
-deployment and prod deployment remain pending.
+All five checks passed through the public HTTPS deployment. The homepage was captured earlier, before the Section 10 Helm migration; owners, pet details, adding a visit and veterinarians were checked in the browser on 3 December 2026. The demonstration visit (Leo, dated 2026 Dec 03, labelled "DMI final-project verification — Godwin Obi") appeared in the pet's history. GenAI is outside these checks: it is not deployed, and its route returns 503.
 
 ---
 
@@ -1292,14 +1313,13 @@ to the new pod; no new dashboard screenshot was captured.
 
 Open Spring Boot Admin. Take a screenshot showing the application services and their health status.
 
-**Status:** pending; admin-server is deployed, but no Spring Boot Admin browser
-capture is included.
+![Spring Boot Admin: all five registered applications UP](screenshots/a6-spring-boot-admin.png)
 
-Add your screenshot here.
+Captured through a localhost port-forward (`localhost:9090/applications`). Spring Boot Admin shows "all up" at Dec 3, 2026, 10:34:15 AM (as displayed), with 5 applications and 5 instances.
 
 **Are the services healthy? Explain any service reporting a problem.**
 
-Write your answer here.
+Yes. In the screenshot all five registered applications are UP, with one instance each: ADMIN-SERVER, API-GATEWAY, CUSTOMERS-SERVICE, VETS-SERVICE and VISITS-SERVICE, and the overall status is "all up". No service reports a problem. Config Server and Discovery Server do not register themselves under the configured setup, and GenAI is not deployed, so their absence is expected rather than a fault.
 
 ---
 
@@ -1309,14 +1329,11 @@ Generate application traffic by browsing owners, pet details, or veterinarians. 
 
 Take a screenshot showing the query and its result.
 
-**Status:** metrics verified through the Prometheus API on 2 December 2026;
-the Prometheus UI screenshot is still pending (Section 13 lists the Grafana view
-of the same data).
+Query run in the Prometheus UI (through a localhost port-forward), Table view: `http_server_requests_seconds_count`. The result reports 40 series (load time 185 ms), with series for api-gateway, customers-service, vets-service and visits-service.
 
-The `http_server_requests_seconds` series count and time every HTTP request a
-service handles. After traffic through the gateway, about 414 histogram bucket
-series per service exist, and p95 latency is computed from them (api-gateway
-about 0.31 s, customers about 0.24 s). Fourteen targets were up.
+![Prometheus query http_server_requests_seconds_count and its result](screenshots/a6-prometheus-request-metrics.png)
+
+`http_server_requests_seconds_count` is a cumulative counter of the HTTP requests each instrumented instance has handled since it started, labelled by `uri`, `method`, `status` and `outcome`; request rate is calculated from its change over time. In the visible rows, customers-service shows `uri="/owners"` = 21 and vets-service shows `uri="/vets"` = 22, which are small counts of user-facing requests, while the actuator endpoints show thousands (for example customers-service `/actuator/health` = 3379 and `/actuator/prometheus` = 4503), consistent with health checks and Prometheus's own scrapes calling them continuously. The visible rows all have `status="200"` and `outcome="SUCCESS"`; only part of the 40 series is visible, and no separate error query was run for this screenshot.
 
 ---
 
@@ -1330,9 +1347,12 @@ Open a Grafana dashboard displaying metrics from your cloud deployment. Take a s
 
 "Targets up" shows 4 and "Targets down" shows 0: all four scraped services
 (api-gateway, customers, visits and vets) answered Prometheus on the last scrape.
-The request-rate and p95 panels show traffic only while I sent requests; the 5xx
-panel shows "No data" because no request returned a 5xx in that window. The
-ERROR log panel is fed by Loki.
+The request-rate and p95 panels show traffic only while I sent requests. The 5xx
+panel shows "No data", which I do not treat as proof that there were no errors:
+it may also mean that no 5xx series exists for the query. The only supporting
+evidence is the Prometheus capture in A6-3, whose visible rows all have
+`status="200"`, and I have not recorded a query that confirms zero 5xx
+responses. The ERROR log panel is fed by Loki.
 
 ---
 
@@ -1342,14 +1362,15 @@ Perform an action in Spring Petclinic, such as searching for owners. Open Zipkin
 
 Take a screenshot showing the trace and the services involved.
 
-**Status:** traces verified through the Zipkin API on 2 December 2026; the Zipkin
-UI screenshot is still pending.
+Zipkin (through a localhost port-forward, `localhost:9411`) with the filter `serviceName=api-gateway`, a 15-minute lookback and a limit of 10. The trace start times are 3 December 2026, 10:49:43 to 10:49:56.
 
-Zipkin lists api-gateway, customers-service, vets-service and visits-service. In
-the 60 traces from `/api/...` requests, api-gateway's server and client spans are
-followed by the domain service's server span and its database connection,
-query and result-set spans, so a request through the gateway is visible as one
-trace across two services.
+![Zipkin find-a-trace results for api-gateway](screenshots/a6-zipkin-request-trace.png)
+
+**What the screenshot shows:** ten traces whose root is `api-gateway`, each with one span and durations from 0.708 ms to 4.259 ms: actuator health and Prometheus requests, one `http get` and one `http put`. The only service visible is api-gateway. This shows that Zipkin receives api-gateway traces, but it is a result list, not an opened trace, and it does not show the gateway-to-backend hop.
+
+**Where the multi-service evidence is:** the Section 13 check through the Zipkin API found 60 of 60 `/api/` traces spanning api-gateway and one domain service (customers, visits or vets) with database spans. That result is recorded as text, not as a screenshot.
+
+**Pending for this task:** a capture of one opened `/api/...` trace (for example an owners search) showing its span tree and the services involved.
 
 ---
 
@@ -1365,42 +1386,42 @@ Briefly answer the following:
 
 1. **What went wrong?** Describe the problem and any error message you received.
 
-   While adding latency metrics for Prometheus (Section 13), the Helm values I pushed in commit `a78539e` set the environment variable `MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILES_HISTOGRAM_HTTP_SERVER_REQUESTS=true`. Argo CD synced it, and api-gateway, customers-service, visits-service and vets-service crash-looped on start for about 20 minutes (dev only). The new `ServiceDown` and `PodRestartLoop` alerts fired. Spring bound the variable to `management.metrics.distribution.percentiles.histogram`, a numeric array, so the value `true` could not be applied. The exact start-up error text is not recorded in the repository; see the pending capture under A7-1.
+   While enabling HTTP latency histograms, the configuration in commit a78539e used MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILES_HISTOGRAM_HTTP_SERVER_REQUESTS=true. Spring Boot interpreted this as management.metrics.distribution.percentiles.histogram.http.server.requests, which expects a numeric array. API Gateway, Customers, Visits and Vets failed during startup for approximately 20 minutes. The retained Loki logs show the binding failure to double[].
 
 2. **How did you investigate it?** Explain which logs, Kubernetes events, or command outputs you checked and what you found.
 
-   I looked at the failing pods and their start-up logs and compared the variable name with Spring Boot's relaxed-binding rules. All four failing services shared one change, the new histogram variable, and the three services without it (config-server, discovery-server, admin-server) were unaffected.
-   <!-- DRAFT: confirm the steps you took (pod status, logs, alerts) before submitting. -->
+   With Claude Code’s assistance, I reviewed the failed-startup logs and the shared configuration change. The four affected services received the new histogram setting, while Config Server, Discovery Server and Admin Server did not. Comparing the variable with Spring Boot’s property-binding convention identified the incorrectly inserted underscore. I later captured the original error from Loki for A7-1.
 
 3. **What caused the problem, and how did you fix it?**
 
-   With relaxed binding, the property `percentiles-histogram` is written `PERCENTILESHISTOGRAM` in an environment variable. My name used `PERCENTILES_HISTOGRAM`, which maps to the different property `percentiles.histogram`. Commit `c1689af` renamed the variable to `MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILESHISTOGRAM_HTTP_SERVER_REQUESTS`; Argo CD synced it and all seven services recovered with no further restarts.
+   The variable used PERCENTILES_HISTOGRAM, which maps to percentiles.histogram rather than percentiles-histogram. Commit c1689af corrected it to MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILESHISTOGRAM_HTTP_SERVER_REQUESTS. Argo CD reconciled the change, the services recovered, and histogram bucket metrics became available.
 
 4. **How did Claude Code help?** Explain its role and how you reviewed its recommendations. If you solved this issue without Claude Code, state that.
 
-   Claude Code wrote the original configuration (commit `a78539e` has its co-author trailer), so the faulty variable name came from generated configuration that I accepted. The checks run before the push were offline: Kustomize builds, `promtool`, `amtool`, a Loki config check, Helm validation (145 passed, 0 failed) and a Fluent Bit dry run. None started a service with the new variable, which is the gap the incident exposed. Claude Code then identified the binding cause and wrote the one-line fix (`c1689af`), which I reviewed and pushed. The lesson I took away: rendering and linting a manifest does not prove the application accepts a setting, so a new setting should first be tried on one service.
-   <!-- DRAFT: review this paragraph; edit it so it matches what you remember doing. -->
+   Claude Code generated the original setting and helped diagnose and correct it. The offline checks passed but did not start an application with the new setting, so they missed the runtime binding failure. I reviewed the correction and verified recovery using the recorded rollout checks and post-fix monitoring. The lesson was to test a new runtime setting on one service before rolling it out more widely.
 
 ### Evidence
 
 #### Screenshot A7-1 — Problem or Investigation
 
-**Status:** pending. Required capture: the failing start-up error or the crash-loop evidence from 2 December 2026 (Grafana Explore with the Loki data source, `petclinic-dev` namespace, the roughly 20-minute window around the first push). The original ECR scanner screenshot is kept below as supplementary evidence.
+Grafana Explore with the Loki data source, using a `percentiles` line filter on the `petclinic-dev` namespace over the last 24 hours: 64 log lines from the failed starts on 2 December 2026. The visible lines (timestamps 2026-12-02 15:46:26 to 15:52:00, in Grafana's displayed time zone) read `Property: management.metrics.distribution.percentiles.histogram.http.server.requests`, followed by `Failed to bind properties under 'management.metrics.distribution.percentiles.histogram.http.server.requests' to double[]`. This is the original failure as it was logged; no incident was recreated for this evidence.
 
-Add your screenshot here.
+![Loki logs showing the histogram property binding error](screenshots/a7-histogram-binding-error.png)
+
+The error shows that the environment variable was bound to `percentiles.histogram`, a numeric array, which is the cause described above. The original ECR scanner screenshot is kept below as supplementary evidence.
 
 ---
 
 #### Screenshot A7-2 — Verification After the Fix
 
-After commit `c1689af` the Grafana overview shows all four scraped services up and none down, and Argo CD shows all seven applications Healthy and Synced.
+After commit `c1689af` the Grafana overview shows all four scraped services up and none down. The Argo CD capture below is historical Section 12 evidence, taken before the Section 13 incident; it is not evidence of recovery.
 
 ![Grafana overview after the fix: 4 targets up, 0 down](screenshots/s13-grafana-metrics.png)
-![Argo CD: all seven dev Applications Healthy and Synced](screenshots/s12-argocd-applications-healthy.png)
+![Historical (Section 12, before the incident): Argo CD with all seven dev Applications Healthy and Synced](screenshots/s12-argocd-applications-healthy.png)
 
 **Briefly explain how this result confirms the fix worked.**
 
-The four services that had crash-looped answer Prometheus again ("Targets up" is 4, "Targets down" is 0), and about 414 `http_server_requests_seconds_bucket` series per service now exist, which is what the incorrectly named variable was meant to enable (p95 latency is computed from them). Argo CD reports every application Healthy and Synced with no further restarts.
+The post-fix Grafana capture shows all four application scrape targets UP and none DOWN. The Section 13 record also confirms that Argo CD applied c1689af, all seven services recovered, and histogram bucket series appeared. The earlier Section 12 Argo screenshot is historical context, not proof of recovery from this later incident.
 
 ---
 
@@ -1476,7 +1497,7 @@ Capture all required deployment screenshots before removing resources.
 
 **What commands or automation did you use to remove your resources?**
 
-Paste your cleanup commands or automation run link here.
+**Status: pending.** No cleanup has been performed or recorded in this document, and the dev environment was still running on 3 December 2026 (A4-4, A6). Cleanup commands and their output will be added only after they have been run.
 
 ### Evidence
 
@@ -1484,7 +1505,7 @@ Paste your cleanup commands or automation run link here.
 
 Add a screenshot showing successful cleanup—for example, completed `terraform destroy` output or a successful cleanup pipeline run.
 
-Add your screenshot here.
+Pending: no cleanup has been performed, so there is no cleanup result to show.
 
 ---
 
@@ -1504,11 +1525,11 @@ Check the AWS or Azure portal for any remaining project resources, including:
 
 Add screenshots showing the results of your checks.
 
-Add your screenshots here.
+Pending until cleanup has been performed.
 
 **Did any project resources remain?** If yes, list them, explain why they remain, whether they could incur charges, and when you will remove them. Otherwise, state that no project resources remain.
 
-Write your answer here.
+Pending: this can be answered only after cleanup. Until then, according to the records here, the resources created for the project (see A1, "Cloud services used") remain in place and can incur charges.
 
 ---
 
@@ -1524,38 +1545,27 @@ Answer each question briefly in your own words.
 
 #### 1. What was the most challenging part of deploying your platform to your selected cloud platform, and how did you handle it?
 
-<!-- DRAFT: written from the repository records for your review; edit into your own words. -->
-The hardest part was changing a live cluster without breaking it. The five `t4g.small` nodes have little memory headroom (node memory reached 66 to 104% of allocatable during the scaling test), the seven services start in a fixed order, and a single wrong setting can restart several services at once. I handled this by checking capacity before each change, working from saved Terraform plans, and rolling out one service at a time while confirming each pod was Ready with no restarts. I did not always get it right: a mis-named histogram variable crash-looped four services for about 20 minutes. I fixed it, recorded it, and now try new configuration on one service first.
-
+The most challenging part was changing a live cluster with limited memory and startup dependencies. I checked capacity, reviewed saved infrastructure plans and migrated services in a controlled order. The histogram incident showed that successful manifest validation does not guarantee successful startup; after correcting it, I verified recovery and recorded the lesson.
 
 #### 2. What belongs in your platform repository, and how is it different from the application repository?
 
-<!-- DRAFT: written from the repository records for your review; edit into your own words. -->
-The platform repository holds everything needed to build and run the environment: Terraform modules and environments, the Helm chart and values, Argo CD installation and Applications, Kubernetes manifests for add-ons and monitoring, helper scripts, the tag-update workflow, and the runbooks, audits and reviews. The application repository holds the Spring Petclinic source code and its Dockerfile. I did not change application source code. The application fork contains only two additions: the `build-push.yml` workflow that builds, scans and pushes images, and a dependency version upgrade in `pom.xml` (Spring Boot 4.0.10, Spring Cloud 2025.1.5) needed to pass the CRITICAL vulnerability gate.
-
+My platform repository contains Terraform infrastructure, Kubernetes resources, Helm templates and values, Argo CD configuration, operational scripts, the image-tag update workflow and documentation. The application repository contains Spring Petclinic and its build configuration. I made no business-logic changes, but I added build-push.yml and updated the Spring Boot and Spring Cloud dependency versions in pom.xml to address the CI vulnerability findings. Those changes are disclosed rather than describing the application fork as unchanged.
 
 #### 3. How did Claude Code help you, and which decisions did you make yourself?
 
-<!-- DRAFT: written from the repository records for your review; edit into your own words. -->
-Claude Code helped me read the backlog and specification, draft Terraform modules, Helm values, scripts and documentation, run the security audit, and find root causes such as the ESO duplicate-audience error and the histogram variable name. I made the decisions that change infrastructure: I reviewed every saved plan before it was applied, chose which findings to fix and which to leave open, entered secrets myself, and decided prod and GenAI stay undeployed for now. I also corrected its work: for example, a Karpenter tag design that Terraform would have removed again was caught at plan time, and an audit finding I tested live was not counted because I could not reproduce it.
-
+Claude Code helped interpret requirements, generate platform code, investigate failures and document results. I controlled infrastructure approvals, reviewed plans and diffs, entered credentials privately and checked the outcomes. I also challenged incorrect output, including the conflicting Karpenter discovery-tag ownership and unsupported audit claims. AI assistance accelerated the work but did not remove my responsibility for reviewing it.
 
 #### 4. How did you verify that the application worked beyond checking that the Kubernetes pods were running?
 
-I checked behaviour, not just pod status. Public HTTPS reads returned the homepage, 10 owners, 6 vets and 4 visits; the database connection uses `sslMode=VERIFY_IDENTITY`; Eureka showed the services registered; Prometheus had 14 healthy targets and about 414 histogram series per service; 60 of 60 `/api/` traces in Zipkin spanned the gateway and a domain service; the GitOps loop took about 4 minutes for a change and 4 for its revert; and the HIGH-001 fix was tested from an allowed and a non-allowed source. The browser checks for pet details and adding a visit are recorded separately in A5.
-<!-- DRAFT: update this answer after you complete the A5 browser checks. -->
+I tested the public HTTPS homepage, owners search, pet details, visit history and veterinarians, and created a labelled demonstration visit that appeared in the pet’s history. I checked service health in Spring Boot Admin, request metrics in Prometheus, dashboards and logs in Grafana, and distributed traces in Zipkin. Earlier checks also verified database TLS, service discovery, GitOps reconciliation and denial of public writes from a non-allowed source.
 
 #### 5. How did you manage secrets, control network access, and provide configuration to the application?
 
-<!-- DRAFT: written from the repository records for your review; edit into your own words. -->
-Secrets are never in Git. The RDS password is generated by Terraform into AWS Secrets Manager, and External Secrets Operator copies it into a Kubernetes Secret through an IRSA role limited to the exact secret ARNs; pods read it with `secretKeyRef`. Configuration comes from a Config Server pinned to a specific commit plus Helm values and one ConfigMap per service. For network control, security groups are the perimeter: RDS accepts MySQL only from the node security group, the EKS API is restricted to my workstation /32, the ALB redirects HTTP to HTTPS with TLS 1.2 and 1.3, and public write methods are limited to one source IP. NetworkPolicy is not yet enforced, which is an open finding.
-
+I stored database credentials in AWS Secrets Manager and used External Secrets Operator with a restricted IRSA role to synchronise them into Kubernetes Secrets. Services consume those credentials through secretKeyRef, while Config Server and Helm-managed ConfigMaps provide configuration. Security groups restrict database access, the EKS public API is limited to my workstation address, and the ALB enforces HTTPS and a source-IP restriction on API writes. That restriction is not user authentication, and unenforced NetworkPolicy remains a documented finding.
 
 #### 6. What would you improve before using this platform for a real production workload, and why?
 
-<!-- DRAFT: written from the repository records for your review; edit into your own words. -->
-Before real production use I would add real user authentication (the source-IP rule is not authentication), run prod in a separate AWS account, make RDS Multi-AZ, and give each service its own database user instead of the master account. I would also enforce NetworkPolicy, restrict public metrics, make containers' root filesystems read-only, and fix the six open Medium findings. For prod itself, the readiness review lists ten blockers: images and a CI role for prod, a registered prod cluster in Argo CD, a procedure to create the database schema, prod-ready install scripts and ingress, and persistent tracing. I would not describe the platform as production-ready until those are done.
-
+Before production use, I would add user authentication, restrict public management endpoints, enforce network policies and replace the shared RDS master account with service-specific database users. I would also improve database availability, workload placement, resource sizing and recovery testing. The production review documents the remaining deployment prerequisites; the current environment is a development learning platform, not a completed production deployment.
 
 ---
 
@@ -1590,7 +1600,7 @@ Include these hashtags and add **#AWS** or **#Azure** for your selected cloud pl
 
 Add the following at the end of your post. Replace `YOUR-GITHUB-USERNAME` with your GitHub username and tag Pravin Mishra using LinkedIn’s tagging feature.
 
-**P.S. This post is part of the DevOps Micro Internship (DMI) with Agentic AI — Cohort 3 — by [Pravin Mishra](https://www.linkedin.com/in/pravin-mishra-aws-trainer/). My graded progress is public: https://dmi.pravinmishra.com/s/YOUR-GITHUB-USERNAME.html · Start your DevOps journey: https://dmi.pravinmishra.com/?utm_source=student&utm_medium=ps-linkedin&utm_campaign=cohort3**
+**P.S. This post is part of the DevOps Micro Internship (DMI) with Agentic AI — Cohort 3 — by [Pravin Mishra](https://www.linkedin.com/in/pravin-mishra-aws-trainer/). My graded progress is public: https://dmi.pravinmishra.com/s/GodLoN.html · Start your DevOps journey: https://dmi.pravinmishra.com/?utm_source=student&utm_medium=ps-linkedin&utm_campaign=cohort3**
 
 **Interested in joining DMI Cohort 4?** Join the waiting list to receive program details and next steps: [https://docs.google.com/forms/d/e/1FAIpQLSdJTrzJi33PvpccoAiPOaN2RuYpPEk_ltzRQsEqM6YbkYEBCg/viewform](https://docs.google.com/forms/d/e/1FAIpQLSdJTrzJi33PvpccoAiPOaN2RuYpPEk_ltzRQsEqM6YbkYEBCg/viewform)
 
@@ -1600,7 +1610,7 @@ Add the following at the end of your post. Replace `YOUR-GITHUB-USERNAME` with y
 
 Paste your published LinkedIn post URL here:
 
-`Add your URL here`
+`https://www.linkedin.com/posts/godwin-obi-008a12177_dmibypravinmishra-devops-agenticai-share-7534197448660115456-XsiO/?utm_source=share&utm_medium=member_desktop&rcm=ACoAACn5hogBVyHnSR92cyBf5EzFBZEMSepEVPM`
 
 ---
 
@@ -1608,7 +1618,9 @@ Paste your published LinkedIn post URL here:
 
 Add a screenshot showing your published caption, project image, and required credit note. Use additional screenshots if the full post does not fit in one image.
 
-Add your screenshot here.
+![Published LinkedIn post (caption)](screenshots/a10-linkedin-post.png)
+
+The capture shows the published caption on the public post page, opened without signing in. It ends before the project image, the hashtags and the `P.S.` credit note. **Evidence limit:** this screenshot does not satisfy the lower-half capture requirement, and no second capture is included. The published post is unchanged.
 
 ---
 
@@ -1638,23 +1650,25 @@ Include:
 
 Add the following at the end of your blog. Replace `YOUR-GITHUB-USERNAME` with your GitHub username.
 
-**P.S. This post is part of the DevOps Micro Internship (DMI) with Agentic AI — Cohort 3 — by [Pravin Mishra](https://www.linkedin.com/in/pravin-mishra-aws-trainer/). My graded progress is public: https://dmi.pravinmishra.com/s/YOUR-GITHUB-USERNAME.html · Start your DevOps journey: https://dmi.pravinmishra.com/?utm_source=student&utm_medium=ps-blog&utm_campaign=cohort3**
+**P.S. This post is part of the DevOps Micro Internship (DMI) with Agentic AI — Cohort 3 — by [Pravin Mishra](https://www.linkedin.com/in/pravin-mishra-aws-trainer/). My graded progress is public: https://dmi.pravinmishra.com/s/GodLoN.html · Start your DevOps journey: https://dmi.pravinmishra.com/?utm_source=student&utm_medium=ps-blog&utm_campaign=cohort3**
 
 **Interested in joining DMI Cohort 4?** Join the waiting list to receive program details and next steps: [https://docs.google.com/forms/d/e/1FAIpQLSdJTrzJi33PvpccoAiPOaN2RuYpPEk_ltzRQsEqM6YbkYEBCg/viewform](https://docs.google.com/forms/d/e/1FAIpQLSdJTrzJi33PvpccoAiPOaN2RuYpPEk_ltzRQsEqM6YbkYEBCg/viewform)
 
 ### Evidence
 
-**Blog platform:** Add your platform here.
+**Blog platform:** Dev Community.
 
-**Blog title:** Add your blog title here.
+**Blog title:** Building a Spring Petclinic Platform on AWS EKS with Terraform, GitOps and Claude Code.
 
 #### Published Blog URL
 
 Paste your published blog URL here:
 
-`Add your URL here`
+`https://dev.to/godwin_obi_3258c746ef5735/building-a-spring-petclinic-platform-on-aws-eks-with-terraform-gitops-and-claude-code-514c`
 
 Ensure that the published blog and its images can be viewed by the submission reviewer.
+
+**Disclosure:** Inline application and monitoring screenshots were intentionally omitted from the published article; the corresponding evidence is provided in this submission. This differs from A11’s requested article contents.
 
 ---
 
@@ -1666,7 +1680,9 @@ Ensure that the published blog and its images can be viewed by the submission re
 
 - Include all requested screenshots, answers, architecture diagrams, repository links, presentation slides, and presentation recording.
 
-- Include **LinkedIn post URL and blog URL** for the ndividual project.
+- Include **LinkedIn post URL and blog URL** for the individual project.
+
+- **Presentation and recording:** Presentation slides and recording were waived by my mentor, as confirmed by me.
 
 - Add the required credit note. Replace `YOUR-GITHUB-USERNAME` with your GitHub username.
 
@@ -1678,39 +1694,39 @@ Ensure that the published blog and its images can be viewed by the submission re
 
 ### Part A — Individual Project
 
-- [ ] My individual platform repository, cloud region, deployment date, cloud services, and application URL are recorded.
+- [x] My individual platform repository, cloud region, deployment date, cloud services, and application URL are recorded.
 
-- [ ] My architecture diagram, repository structure screenshot, and architecture decisions or no-change statement are included.
+- [x] My architecture diagram, repository structure screenshot, and architecture decisions or no-change statement are included.
 
-- [ ] Claude Code evidence shows my own workflow, review, and verification.
+- [x] Claude Code evidence shows my own workflow, review, and verification.
 
-- [ ] Cloud provisioning, application deployment, and Kubernetes pod status screenshots are included.
+- [x] Cloud provisioning, application deployment, and Kubernetes pod status screenshots are included.
 
-- [ ] Homepage, owners, pet details, visit history, newly added visit, and veterinarians checks are complete.
+- [x] Homepage, owners, pet details, visit history, newly added visit, and veterinarians checks are complete.
 
 - [ ] Service discovery, application health, metrics, dashboard, and tracing evidence and explanations are included.
 
-- [ ] Troubleshooting or validation evidence is included.
+- [x] Troubleshooting or validation evidence is included.
 
 - [ ] Cleanup evidence and any remaining resources are documented.
 
-- [ ] All personal reflection questions are answered.
+- [x] All personal reflection questions are answered.
 
 - [ ] My individual-project LinkedIn post is published, with its URL and screenshot included.
 
-- [ ] My individual-project blog is published and linked.
+- [x] My individual-project blog is published and linked.
 
 ### Document Quality
 
-- [ ] Application code was not modified; platform changes are in the platform repositories.
+- [ ] No application business logic was modified; platform changes are in the platform repositories. The application-fork changes (`build-push.yml` and the `pom.xml` dependency versions) are disclosed in Section 11 and A9. A mentor decision on whether they are acceptable is not recorded.
 
 - [ ] All response placeholders have been replaced.
 
 - [ ] Screenshots are readable, labelled, and accessible.
 
-- [ ] Repository links, presentation links, published posts, and images are accessible to reviewers.
+- [ ] Repository links, presentation links, published posts, and images are accessible to reviewers. *(Presentation and recording waived; the new screenshots are not yet committed.)*
 
-- [ ] Both LinkedIn posts and both blogs include the required credit note.
+- [ ] Both LinkedIn posts and both blogs include the required credit note. *(Template wording, unresolved: this document covers Part A only, with one post and one blog, and no mentor clarification is recorded.)*
 
 - [ ] My GitHub username is correctly inserted in each graded-progress URL.
 
@@ -1722,9 +1738,9 @@ Ensure that the published blog and its images can be viewed by the submission re
 
 I confirm that this submission accurately represents my individual deployment. I have documented my use of Claude Code, reviewed its outputs, and can explain the platform configuration, technical decisions, and verification evidence submitted.
 
-**Full name:** Add your full name  
+**Full name:** Godwin Obi 
 
-**Date:** DD Month YYYY
+**Date:** 3 December 2026
 
 ---
 
