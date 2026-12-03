@@ -107,8 +107,8 @@ Record your individual platform repository and cloud deployment details.
 | Cloud services used | Amazon S3, Amazon DynamoDB, Amazon VPC, Amazon EKS, Amazon EC2, Amazon ECR, AWS IAM, AWS STS, Amazon Route 53, AWS Certificate Manager, Elastic Load Balancing (ALB), Amazon CloudWatch, Amazon RDS for MySQL, AWS Secrets Manager, Amazon EBS (gp3 volumes for monitoring), Amazon SQS and Amazon EventBridge (Karpenter interruption queue) and AWS Budgets |
 | Deployment tooling | Terraform for AWS infrastructure; Helm 3.22.1 with the generic chart `helm/petclinic-service` for the seven dev services; kubectl and platform scripts for shared Kubernetes resources. GitHub Actions builds, scans and pushes images (CI only, verified 1 December 2026). Argo CD v3.6.3 deploys the seven dev services from Git with auto-sync (Section 12). Prometheus, Alertmanager, Grafana, Loki, Fluent Bit and Zipkin run in-cluster in dev (Section 13). Metrics Server and Karpenter are installed in dev and were exercised only with isolated test workloads (Section 14). |
 | Deployment date | 25–27 November 2026 (dev only; seven of eight services); Argo CD 1–2 December 2026; observability, scaling tests and the HIGH-001 fix 2 December 2026 |
-| Deployment status | Dev: seven of eight services deployed; GenAI is pending its real OpenAI secret. The services are currently managed by Argo CD using the Helm chart's templates (auto-sync, Section 12); the Helm release revisions in this document are historical Section 10 evidence from 27 November 2026. The observability stack is active in dev. The recorded managed-node baseline is five `t4g.small` nodes until cleanup. Prod: prepared and reviewed (Section 16), not deployed. Security re-audit: Critical 0, High 0, Medium 6, Low 16 (Section 15). |
-| Application URL | https://petclinic-dev.godlonlabs.com.ng |
+| Deployment status | **Cleaned up on 3 December 2026 (A8); the application is now offline.** State as verified before cleanup: Dev: seven of eight services deployed; GenAI is pending its real OpenAI secret. The services are currently managed by Argo CD using the Helm chart's templates (auto-sync, Section 12); the Helm release revisions in this document are historical Section 10 evidence from 27 November 2026. The observability stack is active in dev. The recorded managed-node baseline is five `t4g.small` nodes until cleanup. Prod: prepared and reviewed (Section 16), not deployed. Security re-audit: Critical 0, High 0, Medium 6, Low 16 (Section 15). |
+| Application URL | https://petclinic-dev.godlonlabs.com.ng (verified working before cleanup; offline since 3 December 2026, when its DNS record and load balancer were removed) |
 
 **Service inventory (dev).** The release revisions are historical Section 10 evidence from 27 November 2026; current management is Argo CD using the Helm chart (Section 12).
 
@@ -1196,7 +1196,7 @@ Verify that Spring Petclinic works correctly through your individual cloud deplo
 
 ### Application URL
 
-**Application URL:** https://petclinic-dev.godlonlabs.com.ng
+**Application URL:** https://petclinic-dev.godlonlabs.com.ng (all checks below were made before cleanup; the application has been offline since 3 December 2026, see A8)
 
 Complete the following checks using this deployment.
 
@@ -1503,7 +1503,46 @@ Capture all required deployment screenshots before removing resources.
 
 **What commands or automation did you use to remove your resources?**
 
-**Status: pending.** No cleanup has been performed or recorded in this document, and the dev environment was still running on 3 December 2026 (A4-4, A6). Cleanup commands and their output will be added only after they have been run.
+Cleanup was run on 3 December 2026 following `docs/cleanup-guide.md` in the platform repository (commit `0b61d90`), scoped to the Petclinic dev resources in `eu-central-1`. Each Terraform destroy was a saved plan that I reviewed before applying. The commands below are the ones actually executed, in order (variables as defined in the guide):
+
+```bash
+# 1. CI frozen in the GitHub UI: build-push.yml (application fork) and update-image-tags.yml (platform repo) disabled
+# 2. Remove the DNS alias while the ALB still exists (saved plan: 0 add, 0 change, 1 destroy)
+terraform -chdir="$TF" plan -destroy -target='module.dns.aws_route53_record.alias[0]' -out="$WORK/alias-destroy.plan"
+terraform -chdir="$TF" apply "$WORK/alias-destroy.plan"
+# 3. Stop GitOps: the seven named Applications only
+kubectl --context "$CTX" -n argocd delete application admin-server-dev api-gateway-dev config-server-dev \
+  customers-service-dev discovery-server-dev vets-service-dev visits-service-dev
+# 4. Ingress (the controller removes the ALB), then the workload namespace
+kubectl --context "$CTX" -n petclinic-dev delete ingress api-gateway
+kubectl --context "$CTX" delete namespace petclinic-dev
+# 5. Monitoring volumes, by exact name
+kubectl --context "$CTX" -n monitoring scale statefulset/prometheus statefulset/loki --replicas=0
+kubectl --context "$CTX" -n monitoring scale deployment/grafana --replicas=0
+kubectl --context "$CTX" -n monitoring delete pvc data-prometheus-0 data-loki-0 grafana-data
+kubectl --context "$CTX" delete -k k8s/base/observability/overlays/dev     # partly failed (see below)
+kubectl --context "$CTX" delete namespace monitoring tracing
+# 6. Karpenter
+helm --kube-context "$CTX" uninstall karpenter -n kube-system
+helm --kube-context "$CTX" uninstall karpenter-crd -n kube-system
+# 7. ECR: the eight petclinic-dev repositories emptied with aws ecr batch-delete-image (loop in the guide, P7)
+# 8. Hosted zone kept: state backup, then only the zone removed from Terraform state
+terraform -chdir="$TF" state pull > "$WORK/dev-state-before-zone-rm.json"
+terraform -chdir="$TF" state rm 'module.dns.aws_route53_zone.this[0]'
+# 9. Final destroy (saved plan: 0 add, 0 change, 100 destroy)
+terraform -chdir="$TF" plan -destroy -var alb_name="" -out="$WORK/destroy-dev.plan"
+terraform -chdir="$TF" apply "$WORK/destroy-dev.plan"
+# 10. CloudWatch log group
+aws logs delete-log-group --region eu-central-1 --log-group-name /aws/eks/petclinic-dev/cluster
+```
+
+**Deviations from the plan, recorded honestly:**
+
+* The first ECR emptying attempt stopped on `ImageReferencedByManifestList` (child manifests deleted in the same batch as their manifest list). I re-ran it with a loop that tolerates only that error, requires progress on every pass and aborts on any other failure; all eight repositories then verified empty.
+* `kubectl delete -k` on the observability overlay partly failed (generated ConfigMap names no longer matched, then an API timeout). I deleted the `monitoring` and `tracing` namespaces instead (`tracing` had already gone). The three EBS volumes were already confirmed deleted.
+* `kubectl delete ec2nodeclass default` timed out and was not completed. It is an in-cluster object only (no AWS resource) and was removed with the cluster.
+* The hosted zone was deliberately kept, so it was removed from Terraform state first. Terraform no longer manages it; it can be re-adopted with `terraform import 'module.dns.aws_route53_zone.this[0]' Z03432181S8PFM8SXH62Z`.
+* The RDS instance was deleted without a final snapshot, as decided; the demonstration data is gone. The Petclinic budget and the project log group were also deleted by decision.
 
 ### Evidence
 
@@ -1511,7 +1550,13 @@ Capture all required deployment screenshots before removing resources.
 
 Add a screenshot showing successful cleanup—for example, completed `terraform destroy` output or a successful cleanup pipeline run.
 
-Pending: no cleanup has been performed, so there is no cleanup result to show.
+**DNS alias removed (3 December 2026, step 2):** `Apply complete! Resources: 0 added, 0 changed, 1 destroyed.` The output lists the retained hosted zone (`dns_zone_id`) and its nameservers.
+
+![Alias-only destroy: 0 added, 0 changed, 1 destroyed](screenshots/a8-dns-alias-cleanup.png)
+
+**Final destroy (step 9):** `Apply complete! Resources: 0 added, 0 changed, 100 destroyed.` The capture shows the EKS cluster `petclinic-dev` and VPC `vpc-06afdb30b2f31491f` being destroyed.
+
+![Final destroy: 0 added, 0 changed, 100 destroyed](screenshots/a8-cleanup-result.png)
 
 ---
 
@@ -1531,11 +1576,72 @@ Check the AWS or Azure portal for any remaining project resources, including:
 
 Add screenshots showing the results of your checks.
 
-Pending until cleanup has been performed.
+Verified on 3 December 2026 at 16:39 UTC by the project verifier, run once, with the exact resource IDs recorded before deletion. A resource counts as gone only when AWS returns that service's specific not-found error or a successful call returns nothing; access-denied, timeout and other errors would be reported as unverified. Result: **29 confirmed gone, 0 present, 0 unverified; exit status 0.** (An earlier run of a looser version of the script gave the same results but its exit status was not recorded, so it is not relied on.)
+
+```text
+Petclinic dev cleanup: verification of recorded resources
+2026-12-03 16:39:32 UTC | account 171452894258 | eu-central-1
+--- Terraform dev state
+state entries                                      GONE (0 remaining)
+--- Removed resources (by recorded ID)
+EKS cluster petclinic-dev                          GONE
+VPC vpc-06afdb30b2f31491f                          GONE
+Security group sg-0ed9cac09f3c14613                GONE
+Security group sg-017dffb7cd448c47f                GONE
+Security group sg-0279dd081b8c394f2                GONE
+Security group sg-022d1c53d6393a9a2                GONE
+Security group sg-09bca4c7b10d997df                GONE
+EBS volume vol-086fcb469ff3cb964                   GONE
+EBS volume vol-007804e74b31870e1                   GONE
+EBS volume vol-0584fa2ee74b78bd7                   GONE
+ALB petclinic-dev-alb                              GONE
+Target group k8s-petclini-apigatew-bb20e56b25      GONE
+RDS petclinic-dev-mysql                            GONE
+ECR petclinic-dev/config-server                    GONE
+ECR petclinic-dev/discovery-server                 GONE
+ECR petclinic-dev/api-gateway                      GONE
+ECR petclinic-dev/customers-service                GONE
+ECR petclinic-dev/visits-service                   GONE
+ECR petclinic-dev/vets-service                     GONE
+ECR petclinic-dev/admin-server                     GONE
+ECR petclinic-dev/genai-service                    GONE
+SQS petclinic-dev-karpenter-interruption           GONE
+Budget petclinic-dev-monthly                       GONE
+Log groups /aws/eks/petclinic*                     GONE (none found)
+Non-terminated EC2 tagged Project=petclinic        GONE (none found)
+ACM cert petclinic-dev.godlonlabs.com.ng           GONE (none found)
+IAM roles named *petclinic*                        GONE (none found)
+IAM OIDC providers for petclinic (EKS/GitHub)      GONE (none found)
+--- Retained
+Secret petclinic/dev/rds-credentials               SCHEDULED DELETION (recovery window) DeletedDate=2026-12-03T15:56:36.977000+00:00
+Secret petclinic/dev/openai-api-key                SCHEDULED DELETION (recovery window) DeletedDate=2026-12-03T15:56:37.388000+00:00
+Route 53 zone Z03432181S8PFM8SXH62Z                RETAINED (godlonlabs.com.ng. False)
+    record: godlonlabs.com.ng. NS
+    record: godlonlabs.com.ng. SOA
+    zone NS    : ns-1332.awsdns-38.org ns-1603.awsdns-08.co.uk ns-211.awsdns-26.com ns-615.awsdns-12.net
+    public NS  : ns-1332.awsdns-38.org ns-1603.awsdns-08.co.uk ns-211.awsdns-26.com ns-615.awsdns-12.net
+Registrar delegation                               UNCHANGED (public NS = zone NS)
+State bucket (S3)                                  RETAINED
+State object petclinic/dev/terraform.tfstate       RETAINED (7346 bytes)
+Lock table petclinic-terraform-locks               RETAINED (ACTIVE)
+--- Result: 29 confirmed gone | 0 present | 0 unverified
+exit status: 0
+```
+
+The Terraform state backend, the hosted zone and the public delegation were also checked and are retained, as listed below.
 
 **Did any project resources remain?** If yes, list them, explain why they remain, whether they could incur charges, and when you will remove them. Otherwise, state that no project resources remain.
 
-Pending: this can be answered only after cleanup. Until then, according to the records here, the resources created for the project (see A1, "Cloud services used") remain in place and can incur charges.
+**Yes. These project-related resources remain, by decision:**
+
+| Remaining | Why | Billable? |
+|---|---|---|
+| Route 53 hosted zone `Z03432181S8PFM8SXH62Z` (`godlonlabs.com.ng`; only the NS and SOA records remain) | Kept deliberately. It is no longer managed by Terraform. The registrar delegation is unchanged (public nameservers equal the zone's). | Yes, the hosted-zone charge. No removal date has been set. |
+| Terraform state backend: S3 bucket, object `petclinic/dev/terraform.tfstate` (empty state, versioned) and DynamoDB table `petclinic-terraform-locks` | Kept deliberately, together with the unused prod state key | Yes, small storage and request charges |
+| Secrets Manager secrets `petclinic/dev/rds-credentials` and `petclinic/dev/openai-api-key` | Marked for deletion on 3 December 2026 at 15:56 UTC. The normal 7-day recovery window was kept (no forced deletion). Permanent deletion is expected after about 10 December 2026 (computed from the window, not read from AWS). | Billing during the recovery window was not verified |
+| GitHub repositories, the two disabled workflows (files intact), screenshots, blog and LinkedIn post | Evidence | Not AWS charges |
+
+No cost totals are claimed. Removed, and no longer billing: the EKS cluster and nodes, RDS, the load balancer, the three monitoring volumes, the ECR repositories, the Karpenter queue, the VPC and its addressing, and the CloudWatch log group. The Petclinic budget was also deleted, so there are no longer spend alerts for this project. Unrelated resources in the account were not touched.
 
 ---
 
@@ -1717,7 +1823,7 @@ Ensure that the published blog and its images can be viewed by the submission re
 
 - [x] Troubleshooting or validation evidence is included.
 
-- [ ] Cleanup evidence and any remaining resources are documented.
+- [x] Cleanup evidence and any remaining resources are documented.
 
 - [x] All personal reflection questions are answered.
 
