@@ -1628,6 +1628,8 @@ Lock table petclinic-terraform-locks               RETAINED (ACTIVE)
 exit status: 0
 ```
 
+![Verifier output: 29 confirmed gone, 0 present, 0 unverified, exit status 0; hosted zone, state backend and delegation retained](screenshots/a8-remaining-resources.png)
+
 The Terraform state backend, the hosted zone and the public delegation were also checked and are retained, as listed below.
 
 **Did any project resources remain?** If yes, list them, explain why they remain, whether they could incur charges, and when you will remove them. Otherwise, state that no project resources remain.
