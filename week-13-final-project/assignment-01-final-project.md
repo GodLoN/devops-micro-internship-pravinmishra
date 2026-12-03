@@ -192,6 +192,8 @@ flowchart LR
     prom -->|"alerts"| mail(["Email recipient<br/>receipt unconfirmed"])
 ```
 
+![Rendered image of Diagram 1](screenshots/project-architecture.png)
+
 **Diagram 2: delivery (CI, GitOps and Terraform).** GitHub Actions only builds, scans, pushes and commits an image tag; it never deploys. Argo CD applies changes from Git.
 
 ```mermaid
@@ -1362,15 +1364,19 @@ Perform an action in Spring Petclinic, such as searching for owners. Open Zipkin
 
 Take a screenshot showing the trace and the services involved.
 
-Zipkin (through a localhost port-forward, `localhost:9411`) with the filter `serviceName=api-gateway`, a 15-minute lookback and a limit of 10. The trace start times are 3 December 2026, 10:49:43 to 10:49:56.
+**Opened trace (3 December 2026, start 12:13:06 browser time):** an owners search through the gateway, opened in Zipkin through a localhost port-forward.
+
+![Opened Zipkin trace for GET /api/customer/owners across api-gateway and customers-service](screenshots/a6-zipkin-opened-trace.png)
+
+**What is visible:** root `api-gateway: http get`, duration 42.805 ms, "Services 3", "Total Spans 26", trace ID `6b114ec28ea241f4ddd554d7a0ccb0e2`. The selected span's tags show `http.url` `/api/customer/owners`, method GET, status 200 and outcome SUCCESS. The span tree shows two `api-gateway: http get` spans (42.805 ms and 37.549 ms), then `customers-service: http get /owners` (34.619 ms) and `customers-service: connection` (33.069 ms), followed by alternating `petclinic: query` and `petclinic: result-set` spans of roughly 0.3 to 3 ms each, the database work. The header reports three services; the names visible in the span labels are api-gateway, customers-service and `petclinic` (the query and result-set spans). Only part of the 26 spans is visible in the capture.
+
+So one request is traced from the gateway into customers-service and its database queries. Gateway time (42.8 ms in total) can be compared with the customers-service span (34.6 ms) and the individual queries.
+
+Earlier find-a-trace result list (3 December 2026, filter `serviceName=api-gateway`, 15-minute lookback): ten single-span `api-gateway` traces, mostly actuator health and Prometheus requests. It shows Zipkin receiving gateway traces but not the gateway-to-backend hop, which the opened trace above shows.
 
 ![Zipkin find-a-trace results for api-gateway](screenshots/a6-zipkin-request-trace.png)
 
-**What the screenshot shows:** ten traces whose root is `api-gateway`, each with one span and durations from 0.708 ms to 4.259 ms: actuator health and Prometheus requests, one `http get` and one `http put`. The only service visible is api-gateway. This shows that Zipkin receives api-gateway traces, but it is a result list, not an opened trace, and it does not show the gateway-to-backend hop.
-
-**Where the multi-service evidence is:** the Section 13 check through the Zipkin API found 60 of 60 `/api/` traces spanning api-gateway and one domain service (customers, visits or vets) with database spans. That result is recorded as text, not as a screenshot.
-
-**Pending for this task:** a capture of one opened `/api/...` trace (for example an owners search) showing its span tree and the services involved.
+The Section 13 check through the Zipkin API found 60 of 60 `/api/` traces spanning api-gateway and one domain service (customers, visits or vets) with database spans.
 
 ---
 
@@ -1610,7 +1616,7 @@ Add the following at the end of your post. Replace `YOUR-GITHUB-USERNAME` with y
 
 Paste your published LinkedIn post URL here:
 
-`https://www.linkedin.com/posts/godwin-obi-008a12177_dmibypravinmishra-devops-agenticai-share-7534197448660115456-XsiO/?utm_source=share&utm_medium=member_desktop&rcm=ACoAACn5hogBVyHnSR92cyBf5EzFBZEMSepEVPM`
+`https://www.linkedin.com/posts/godwin-obi-008a12177_i-built-an-aws-kubernetes-platform-for-spring-ugcPost-7534216985941942272--cad/?utm_source=share&utm_medium=member_desktop&rcm=ACoAACn5hogBVyHnSR92cyBf5EzFBZEMSepEVPM`
 
 ---
 
@@ -1618,9 +1624,12 @@ Paste your published LinkedIn post URL here:
 
 Add a screenshot showing your published caption, project image, and required credit note. Use additional screenshots if the full post does not fit in one image.
 
-![Published LinkedIn post (caption)](screenshots/a10-linkedin-post.png)
+![Published LinkedIn post (updated 3 December 2026): caption, hashtags, credit note and attached images](screenshots/a10-linkedin-post.png)
+![Architecture diagram image](screenshots/project-architecture.png)
 
-The capture shows the published caption on the public post page, opened without signing in. It ends before the project image, the hashtags and the `P.S.` credit note. **Evidence limit:** this screenshot does not satisfy the lower-half capture requirement, and no second capture is included. The published post is unchanged.
+The first capture shows the updated public post page, opened without signing in: the caption, the platform and application short links, a thank-you line to Pravin Mishra and the co-mentors, the hashtags #DMIByPravinMishra, #DevOps, #AgenticAI and #AWS, the `P.S.` credit note with the graded-progress and DMI links, and the Cohort 4 waiting-list line. Two attached images are visible at the bottom: the application's owner page showing the demonstration visit (2026 Dec 03), and a dark architecture diagram. Both are cropped at the bottom edge of the capture. `project-architecture.png` is the full rendering of the architecture diagram; the capture does not establish that it is byte-identical to the image attached to the post.
+
+**Evidence limits:** Pravin Mishra and the co-mentors appear as plain text in the capture, so LinkedIn tagging is not evidenced. The graded-progress link is a LinkedIn short link (`lnkd.in`) whose target was not resolved.
 
 ---
 
@@ -1704,7 +1713,7 @@ Ensure that the published blog and its images can be viewed by the submission re
 
 - [x] Homepage, owners, pet details, visit history, newly added visit, and veterinarians checks are complete.
 
-- [ ] Service discovery, application health, metrics, dashboard, and tracing evidence and explanations are included.
+- [x] Service discovery, application health, metrics, dashboard, and tracing evidence and explanations are included.
 
 - [x] Troubleshooting or validation evidence is included.
 
@@ -1712,7 +1721,7 @@ Ensure that the published blog and its images can be viewed by the submission re
 
 - [x] All personal reflection questions are answered.
 
-- [ ] My individual-project LinkedIn post is published, with its URL and screenshot included.
+- [x] My individual-project LinkedIn post is published, with its URL and screenshot included.
 
 - [x] My individual-project blog is published and linked.
 
