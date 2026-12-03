@@ -107,7 +107,7 @@ Record your individual platform repository and cloud deployment details.
 | Cloud services used | Amazon S3, Amazon DynamoDB, Amazon VPC, Amazon EKS, Amazon EC2, Amazon ECR, AWS IAM, AWS STS, Amazon Route 53, AWS Certificate Manager, Elastic Load Balancing (ALB), Amazon CloudWatch, Amazon RDS for MySQL, AWS Secrets Manager, Amazon EBS (gp3 volumes for monitoring), Amazon SQS and Amazon EventBridge (Karpenter interruption queue) and AWS Budgets |
 | Deployment tooling | Terraform for AWS infrastructure; Helm 3.22.1 with the generic chart `helm/petclinic-service` for the seven dev services; kubectl and platform scripts for shared Kubernetes resources. GitHub Actions builds, scans and pushes images (CI only, verified 1 December 2026). Argo CD v3.6.3 deploys the seven dev services from Git with auto-sync (Section 12). Prometheus, Alertmanager, Grafana, Loki, Fluent Bit and Zipkin run in-cluster in dev (Section 13). Metrics Server and Karpenter are installed in dev and were exercised only with isolated test workloads (Section 14). |
 | Deployment date | 25–27 November 2026 (dev only; seven of eight services); Argo CD 1–2 December 2026; observability, scaling tests and the HIGH-001 fix 2 December 2026 |
-| Deployment status | **Cleaned up on 3 December 2026 (A8); the application is now offline.** State as verified before cleanup: Dev: seven of eight services deployed; GenAI is pending its real OpenAI secret. The services are currently managed by Argo CD using the Helm chart's templates (auto-sync, Section 12); the Helm release revisions in this document are historical Section 10 evidence from 27 November 2026. The observability stack is active in dev. The recorded managed-node baseline is five `t4g.small` nodes until cleanup. Prod: prepared and reviewed (Section 16), not deployed. Security re-audit: Critical 0, High 0, Medium 6, Low 16 (Section 15). |
+| Deployment status | **Cleaned up on 3 December 2026 (A8); the application is now offline.** State as verified before cleanup: Dev: seven of eight services deployed; the seven-service scope was by design, and GenAI was intentionally not deployed because no OpenAI credential was supplied. The services are currently managed by Argo CD using the Helm chart's templates (auto-sync, Section 12); the Helm release revisions in this document are historical Section 10 evidence from 27 November 2026. The observability stack is active in dev. The recorded managed-node baseline is five `t4g.small` nodes until cleanup. Prod: prepared and reviewed (Section 16), not deployed. Security re-audit: Critical 0, High 0, Medium 6, Low 16 (Section 15). |
 | Application URL | https://petclinic-dev.godlonlabs.com.ng (verified working before cleanup; offline since 3 December 2026, when its DNS record and load balancer were removed) |
 
 **Service inventory (dev).** The release revisions are historical Section 10 evidence from 27 November 2026; current management is Argo CD using the Helm chart (Section 12).
@@ -121,7 +121,7 @@ Record your individual platform repository and cloud deployment details.
 | visits-service | 8082 | Kustomize | Argo CD (Helm chart) | 1 |
 | vets-service | 8083 | Kustomize | Argo CD (Helm chart) | 1 |
 | admin-server | 9090 | Kustomize | Argo CD (Helm chart) | 1 |
-| genai-service | 8084 | Not deployed | Not deployed; pending its OpenAI secret | None |
+| genai-service | 8084 | Not deployed | Not deployed (intentionally out of scope; no OpenAI credential supplied) | None |
 
 ---
 
@@ -160,7 +160,7 @@ flowchart LR
             cfg["config-server"]
             eur["discovery-server (Eureka registry)"]
             admin["admin-server"]
-            genai["genai-service<br/>NOT DEPLOYED: needs OpenAI key"]
+            genai["genai-service<br/>NOT DEPLOYED: out of scope, no OpenAI key supplied"]
             eso["External Secrets Operator"]
             subgraph Mon["Monitoring: namespaces monitoring and tracing"]
                 prom["Prometheus + Alertmanager"]
@@ -868,7 +868,8 @@ its 53 `WARN` lines were not reviewed for this revision.
 
 **Udemy Assignment 10:** submitted on Udemy (my confirmation). This is separate
 from the eight-release requirement, which remains incomplete: seven releases are
-deployed and GenAI is pending.
+deployed, by design, and GenAI was intentionally not deployed (no OpenAI credential
+was supplied).
 
 #### Section 11 — GitHub Actions CI (verified 1 December 2026)
 
@@ -913,7 +914,7 @@ Platform commits: `416982e` (install, applications, guide) and `adf8c94`
 
 ![Argo CD: all seven dev Applications Healthy and Synced on target revision main](screenshots/s12-argocd-applications-healthy.png)
 
-**Pending in Section 12:** GenAI is not activated; the prod Applications exist as
+**Not done in Section 12:** GenAI was intentionally not activated; the prod Applications exist as
 manifests but were never applied (no prod cluster); and the Argo CD UI was only
 used through a localhost port-forward.
 
@@ -1152,7 +1153,7 @@ restarts: admin-server (29h), api-gateway (17h), config-server (34h),
 customers-service (17h), discovery-server (33h), vets-service (17h) and
 visits-service (17h). The capture does not show image tags; Section 12 deployed
 image `347f2d7`. All seven deployed services are Ready. The eighth service,
-GenAI, is intentionally undeployed pending its OpenAI credential.
+GenAI, is intentionally not deployed (no OpenAI credential was supplied).
 
 **Historical Section 9 capture (before the Helm adoptions; these pods were later replaced):**
 
@@ -1785,7 +1786,7 @@ Paste your published blog URL here:
 
 Ensure that the published blog and its images can be viewed by the submission reviewer.
 
-**Disclosure:** Inline application and monitoring screenshots were intentionally omitted from the published article; the corresponding evidence is provided in this submission. This differs from A11’s requested article contents.
+**Published article check (3 December 2026, read from the public dev.to API):** the article is publicly readable (published 2026-12-03 10:21 UTC), is about 950 words, and carries the required credit note. It contains four inline images, all of which load (HTTP 200): Platform Repository, Grafana, Loki and Zipkin.
 
 ---
 
@@ -1800,6 +1801,12 @@ Ensure that the published blog and its images can be viewed by the submission re
 - Include **LinkedIn post URL and blog URL** for the individual project.
 
 - **Presentation and recording:** Presentation slides and recording were waived by my mentor, as confirmed by me.
+
+  <!-- When both URLs below are supplied, replace the waiver sentence above with these links. -->
+
+  - **Presentation slides URL:** _to be added_ (repository copy: `presentation/petclinic-final-presentation.pptx`; speaker script: `presentation/speaker-script.md`)
+
+  - **Presentation recording URL:** _to be added_
 
 - Add the required credit note. Replace `YOUR-GITHUB-USERNAME` with your GitHub username.
 
@@ -1841,11 +1848,11 @@ Ensure that the published blog and its images can be viewed by the submission re
 
 - [ ] Screenshots are readable, labelled, and accessible.
 
-- [ ] Repository links, presentation links, published posts, and images are accessible to reviewers. *(Presentation and recording waived; the new screenshots are not yet committed.)*
+- [ ] Repository links, presentation links, published posts, and images are accessible to reviewers. *(Presentation and recording URLs are not yet recorded; a mentor waiver is recorded in Submission Instructions as confirmed by me.)*
 
 - [ ] Both LinkedIn posts and both blogs include the required credit note. *(Template wording, unresolved: this document covers Part A only, with one post and one blog, and no mentor clarification is recorded.)*
 
-- [ ] My GitHub username is correctly inserted in each graded-progress URL.
+- [ ] My GitHub username is correctly inserted in each graded-progress URL. *(Verified in the document and the published blog; the LinkedIn graded-progress link is a short link whose target was not resolved.)*
 
 - [ ] No credentials, secrets, or sensitive information are exposed.
 
